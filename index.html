@@ -55,6 +55,7 @@ button,input,select{min-height:44px}
 .btn.danger:hover{border-color:var(--red);color:var(--red)}
 .btn.small{min-height:38px;padding:7px 12px;font-size:.88rem;border-radius:9px}
 .btn:disabled{opacity:.45;cursor:not-allowed}
+.btn[hidden]{display:none!important}
 
 /* ---------- layout ---------- */
 .layout{display:grid;grid-template-columns:1fr;gap:18px;align-items:start}
@@ -253,10 +254,39 @@ details.paste textarea{width:100%;margin-top:12px;background:var(--bg2);border:1
   .seg{grid-template-columns:56px minmax(0,1fr)}
   .seg .acts{grid-column:2;justify-content:flex-end}
 }
+/* ---------- transcrição com IA (API) ---------- */
+.ai-panel{margin-top:18px;padding:20px}
+.ai-grid{display:grid;grid-template-columns:1fr;gap:12px;margin-top:14px}
+@media(min-width:760px){.ai-grid{grid-template-columns:1fr 1fr}}
+.ai-grid label.field input,.ai-grid label.field select{font-size:.95rem}
+.key-row{display:flex;gap:8px;flex-wrap:wrap;margin-top:5px}
+.key-row input{flex:1 1 200px;background:var(--bg2);border:1px solid var(--line);border-radius:10px;padding:10px 12px;min-height:44px;font-family:"IBM Plex Mono",monospace;font-size:.88rem}
+.ai-note{font-size:.88rem;color:var(--muted);margin:12px 0 0;overflow-wrap:anywhere}
+.ai-note b{color:var(--ink)}
+.ai-note a{color:var(--blue)}
+.privacy{border:1px solid var(--gold);background:rgba(245,158,11,.08);border-radius:10px;padding:11px 14px;font-size:.9rem;margin-top:14px}
+.ai-actions{display:flex;gap:8px;flex-wrap:wrap;align-items:center;margin-top:16px}
+.ai-actions select{background:var(--bg2);border:1px solid var(--line);border-radius:9px;padding:8px 10px;min-height:44px}
+.cost{font-size:.9rem;color:var(--muted)}
+.cost b{color:var(--gold);font-family:"IBM Plex Mono",monospace;font-weight:600}
+.progress{display:none;margin-top:14px}
+.progress.show{display:block}
+.progress .track{height:10px;background:var(--bg2);border:1px solid var(--line);border-radius:99px;overflow:hidden}
+.progress .fill{height:100%;width:0;background:var(--blue);border-radius:99px;transition:width .25s}
+.progress.indeterminate .fill{width:38%;animation:slide 1.3s ease-in-out infinite alternate}
+@keyframes slide{from{margin-left:0}to{margin-left:62%}}
+@media(prefers-reduced-motion:reduce){.progress.indeterminate .fill{animation:none;width:100%}}
+.progress .lbl{font-size:.88rem;color:var(--muted);margin-top:7px;font-family:"IBM Plex Mono",monospace;overflow-wrap:anywhere}
+.ai-error{display:none;margin-top:14px;border:1px solid var(--red);background:rgba(239,68,68,.09);border-radius:10px;padding:12px 14px;font-size:.9rem;overflow-wrap:anywhere;white-space:pre-wrap}
+.ai-error.show{display:block}
+.ai-ok{display:none;margin-top:14px;border:1px solid var(--green);background:rgba(52,211,153,.09);border-radius:10px;padding:12px 14px;font-size:.9rem;overflow-wrap:anywhere}
+.ai-ok.show{display:block}
+.key-status{font-size:.85rem;color:var(--muted);margin-top:7px}
+.key-status .ok{color:var(--green);font-weight:600}
 footer{margin-top:26px;color:var(--faint);font-size:.8rem;font-family:"IBM Plex Mono",monospace;display:flex;gap:14px;flex-wrap:wrap}
 input[type=file]{display:none}
 @media print{
-  .topbar,.library,.recorder,.tabs,.sum-actions,.export-row,.add-seg,.add-task,details.paste,.toast,footer,.icon-btn{display:none!important}
+  .topbar,.library,.recorder,.ai-panel,.tabs,.sum-actions,.export-row,.add-seg,.add-task,details.paste,.toast,footer,.icon-btn{display:none!important}
   body{background:#fff;color:#000}
   .tabbody,.panel{box-shadow:none;border:none;background:#fff}
   .view{display:block!important;margin-bottom:24px}
@@ -339,6 +369,54 @@ input[type=file]{display:none}
           <span class="fname" id="audioName"></span>
         </div>
         <input type="file" id="fileAudio" accept="audio/*">
+      </section>
+
+      <section class="panel ai-panel" id="aiPanel" aria-label="Transcrição com IA">
+        <h2 class="sec">Transcrição com IA</h2>
+        <p class="hint">O caminho principal: envie o áudio gravado ou importado para a API e receba a transcrição com tempos, sem depender do reconhecimento de voz do navegador (que falhou com erro “network”). Depois é só identificar os falantes e gerar o resumo.</p>
+        <div class="ai-grid">
+          <label class="field">Provedor
+            <select id="aiProvider">
+              <option value="gemini" selected>Google Gemini — camada gratuita, identifica falantes</option>
+              <option value="groq">Groq — Whisper (mais barato, plano gratuito)</option>
+              <option value="openai">OpenAI — identifica quem fala (diarização)</option>
+            </select>
+          </label>
+          <label class="field">Modelo
+            <select id="aiModel"></select>
+          </label>
+        </div>
+        <label class="field" style="margin-top:12px">Chave de API <span id="aiKeyProviderLbl">(Groq)</span>
+          <span class="key-row">
+            <input id="aiKey" type="password" placeholder="Cole sua chave aqui (ex.: gsk_…)" autocomplete="off" autocapitalize="off" spellcheck="false" aria-label="Chave de API do provedor escolhido">
+            <button class="btn small" id="btnToggleKey" type="button">Mostrar</button>
+            <button class="btn small primary" id="btnSaveKey" type="button">Salvar chave</button>
+            <button class="btn small danger ghost" id="btnDeleteKey" type="button">Apagar</button>
+          </span>
+        </label>
+        <div class="key-status" id="aiKeyStatus" role="status"></div>
+        <p class="ai-note" id="aiKeyHelp"></p>
+        <div class="privacy"><b>Atenção — reunião sigilosa:</b> ao transcrever com IA, o <b>arquivo de áudio é enviado ao provedor escolhido</b> (<span id="aiPrivacyProvider">Google Gemini</span>) para processamento nos servidores dele. Avalie antes de enviar conteúdo sensível da Z-ON. <span id="aiPrivacyExtra"></span>A chave fica guardada <b>só neste aparelho</b> (localStorage do navegador) — nunca vai para o código, para o backup nem para a ata.</div>
+        <div class="ai-actions">
+          <button class="btn gold" id="btnTranscribeAI" type="button">
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 3v3m0 12v3M5.6 5.6l2.1 2.1m8.6 8.6l2.1 2.1M3 12h3m12 0h3M5.6 18.4l2.1-2.1m8.6-8.6l2.1-2.1"/><circle cx="12" cy="12" r="3.2"/></svg>
+            Transcrever com IA
+          </button>
+          <button class="btn danger" id="btnCancelAI" type="button" hidden>Cancelar envio</button>
+          <label style="font-size:.88rem;color:var(--muted)">Se já houver falas
+            <select id="aiMode" aria-label="O que fazer com a transcrição atual">
+              <option value="replace" selected>substituir (mantém notas e marcadores)</option>
+              <option value="append">acrescentar ao final</option>
+            </select>
+          </label>
+          <span class="cost" id="aiCost"></span>
+        </div>
+        <div class="progress" id="aiProgress" aria-live="polite">
+          <div class="track"><div class="fill" id="aiProgressFill"></div></div>
+          <div class="lbl" id="aiProgressLbl"></div>
+        </div>
+        <div class="ai-error" id="aiError" role="alert"></div>
+        <div class="ai-ok" id="aiOk" role="status"></div>
       </section>
 
       <nav class="tabs" role="tablist" aria-label="Seções da reunião">
@@ -434,7 +512,7 @@ input[type=file]{display:none}
   </div>
 
   <footer>
-    <span>Anotações de Reuniões · v1.1</span>
+    <span>Anotações de Reuniões · v1.2</span>
     <span id="speechNote"></span>
   </footer>
 </div>
@@ -596,12 +674,13 @@ function renderAudio(){
     });
     var b = $("btnDlAudio");
     if (b) b.addEventListener("click", function(){
-      if (m.audioBlob) download(slugName(m)+".webm", m.audioBlob);
+      if (m.audioBlob) download(aiAudioFileName(m), m.audioBlob);
       else toast("Este áudio foi importado; o arquivo original continua no seu aparelho.");
     });
   } else box.innerHTML = "";
   $("audioName").textContent = m.audioName || "";
   renderRecover();
+  if (typeof updateAICost === "function") updateAICost();
 }
 
 /* ================= render: library ================= */
@@ -651,7 +730,7 @@ function renderSegments(){
   var m = cur(), box = $("segments");
   if (!m.segments.length){
     box.innerHTML = '<div class="empty">A transcrição aparece aqui.<br>Grave pelo microfone, adicione falas manualmente ou cole uma transcrição pronta abaixo.' +
-      (m.audioUrl ? '<br><b>Você já tem um áudio salvo nesta reunião</b> — use a recuperação acima para transformar o áudio em texto.' : '') +
+      (m.audioUrl ? '<br><b>Você já tem um áudio salvo nesta reunião</b> — toque em “Transcrever com IA” acima para transformar o áudio em texto.' : '') +
       '</div>';
   } else {
     box.innerHTML = m.segments.map(function(s,i){
@@ -795,10 +874,17 @@ function renderRecover(){
   box.innerHTML = '<div class="recover">' +
     '<h3>' + (empty ? "Áudio salvo, mas sem transcrição — dá para recuperar" : "Transcrever o áudio gravado") + '</h3>' +
     (empty
-      ? '<p>A gravação guardou o áudio, mas o reconhecimento de voz não capturou falas desta vez. ' +
-        'O áudio não se perdeu: escolha um caminho abaixo e depois gere o resumo normalmente.</p>'
+      ? '<p>A gravação guardou o áudio, mas o reconhecimento de voz do navegador não capturou falas desta vez. ' +
+        'O áudio não se perdeu: transcreva com IA (caminho 1) e depois gere o resumo normalmente.</p>'
       : '<p>Use para transcrever de novo ou complementar o que faltou.</p>') +
-    '<div class="path"><b class="t">1 · Ouvir e digitar (mais confiável)</b>' +
+    '<div class="path"><b class="t">1 · Transcrever com IA (recomendado)</b>' +
+      '<p>Envia este áudio para o provedor escolhido no painel <b>Transcrição com IA</b> — Google Gemini ' +
+      '(camada gratuita, separa os falantes), Groq Whisper ou OpenAI — e cria as falas com tempos. ' +
+      'O áudio sai do aparelho para o provedor; em reunião sigilosa, avalie antes.</p>' +
+      '<div class="row-btns">' +
+        '<button class="btn small gold" type="button" id="btnRecoverAI">Transcrever com IA agora</button>' +
+      '</div></div>' +
+    '<div class="path"><b class="t">2 · Ouvir e digitar</b>' +
       '<p>Toque o áudio no player acima (dá para reduzir a velocidade), digite ou cole o que foi falado ' +
       'e use “Inserir tempo” para marcar o momento. Linhas como <span style="font-family:\'IBM Plex Mono\',monospace">[00:12] Fran: texto</span> já entram com falante identificado.</p>' +
       '<textarea id="recoverText" placeholder="Digite aqui o que foi falado no áudio…"></textarea>' +
@@ -806,10 +892,10 @@ function renderRecover(){
         '<button class="btn small" type="button" id="btnInsertTime">Inserir tempo atual do áudio</button>' +
         '<button class="btn small primary" type="button" id="btnRecoverAdd">Transformar em falas e gerar resumo</button>' +
       '</div></div>' +
-    '<div class="path"><b class="t">2 · Transcrever reproduzindo o áudio (experimental)</b>' +
-      '<p>O app toca o áudio do início e o reconhecimento de voz escuta pelo microfone. Funciona melhor ' +
-      'com o volume alto, ambiente silencioso — ou tocando o áudio em outro aparelho/caixa perto do celular. ' +
-      'Se não captar nada, volte ao caminho 1.</p>' +
+    '<div class="path"><b class="t">3 · Transcrever reproduzindo o áudio (experimental)</b>' +
+      '<p>O app toca o áudio do início e o reconhecimento de voz do navegador escuta pelo microfone. ' +
+      'É o caminho que falhou com erro “network” — prefira a IA (caminho 1). Se for tentar, use volume ' +
+      'alto e ambiente silencioso, ou toque o áudio em outro aparelho/caixa perto do celular.</p>' +
       '<div class="row-btns">' +
         '<button class="btn small gold" type="button" id="btnPlaybackTranscribe">' +
           (playback.active ? "Parar transcrição do áudio" : "Transcrever reproduzindo o áudio") + '</button>' +
@@ -818,6 +904,7 @@ function renderRecover(){
     '</div></div>';
   var ta = $("recoverText");
   if (ta && prevText) ta.value = prevText;
+  $("btnRecoverAI").addEventListener("click", aiRecoverAction);
   $("btnInsertTime").addEventListener("click", function(){
     var p = $("audioPlayer"), t = p ? p.currentTime : 0;
     var stamp = "[" + fmtTime(t) + "] ";
@@ -847,7 +934,7 @@ function setPlaybackStatus(msg){
 }
 function startPlaybackTranscription(){
   if (!SR){
-    setPlaybackStatus("Este navegador não tem reconhecimento de voz. Use o caminho 1 (ouvir e digitar) ou abra no Chrome/Edge.");
+    setPlaybackStatus("Este navegador não tem reconhecimento de voz. Use o caminho 1 (transcrever com IA) ou o 2 (ouvir e digitar).");
     toast("Reconhecimento de voz indisponível neste navegador.");
     return;
   }
@@ -884,10 +971,660 @@ function stopPlaybackTranscription(manual){
   } else {
     setPlaybackStatus("Nenhuma fala foi captada reproduzindo o áudio" +
       (recog.lastError ? " (erro: " + recog.lastError + ")" : "") +
-      ". Tente volume mais alto, ambiente silencioso, tocar em outro aparelho — ou use o caminho 1, ouvir e digitar.");
+      ". Use o caminho 1, transcrever com IA — é o que resolve o erro network do navegador.");
     toast("Não captou falas do áudio. Veja as opções na recuperação.");
   }
   updateDiag();
+}
+
+/* ================= transcrição com IA (Groq / OpenAI) =================
+   A chave é do próprio usuário e fica só no localStorage deste aparelho.
+   Nada de chave no código, no backup ou na ata. */
+var AI_PROVIDERS = {
+  gemini: {
+    label: "Google Gemini",
+    endpoint: "https://generativelanguage.googleapis.com/v1beta",
+    keyPrefix: "AIza",
+    keyUrl: "https://aistudio.google.com/apikey",
+    keyHelp: "Crie a chave em <a href=\"https://aistudio.google.com/apikey\" target=\"_blank\" rel=\"noopener\">aistudio.google.com/apikey</a> " +
+      "(Google AI Studio, com camada gratuita e sem cartão). <b>A assinatura Gemini Pro do app não inclui a API</b> — " +
+      "a chave é separada, mas a camada gratuita costuma bastar para reuniões. As chaves clássicas começam com <b>AIza</b>.",
+    privacyExtra: "Na camada gratuita do Gemini, o Google pode usar o conteúdo enviado para melhorar os produtos dele — para reunião sigilosa, prefira uma chave com faturamento ativo ou outro provedor. ",
+    models: [
+      { id: "gemini-2.5-flash", label: "gemini-2.5-flash — recomendado, separa os falantes",
+        usdPerHour: 0.15, rateLabel: "grátis na camada gratuita (pago ≈ US$ 0,15/hora)",
+        diarize: true, minBillSec: 0, gemini: true },
+      { id: "gemini-2.5-flash-lite", label: "gemini-2.5-flash-lite — mais leve e barato",
+        usdPerHour: 0.04, rateLabel: "grátis na camada gratuita (pago ≈ US$ 0,04/hora)",
+        diarize: true, minBillSec: 0, gemini: true }
+    ]
+  },
+  groq: {
+    label: "Groq",
+    endpoint: "https://api.groq.com/openai/v1/audio/transcriptions",
+    keyPrefix: "gsk_",
+    keyUrl: "https://console.groq.com/keys",
+    keyHelp: "Crie a chave em <a href=\"https://console.groq.com/keys\" target=\"_blank\" rel=\"noopener\">console.groq.com/keys</a> " +
+      "(conta gratuita, sem cartão; a chave começa com <b>gsk_</b> e só aparece uma vez). " +
+      "No plano gratuito já dá para testar dentro dos limites de uso.",
+    models: [
+      { id: "whisper-large-v3", label: "whisper-large-v3 — melhor precisão (recomendado)",
+        usdPerHour: 0.111, rateLabel: "US$ 0,111 por hora de áudio", diarize: false, minBillSec: 10 },
+      { id: "whisper-large-v3-turbo", label: "whisper-large-v3-turbo — mais rápido e barato",
+        usdPerHour: 0.04, rateLabel: "US$ 0,04 por hora de áudio", diarize: false, minBillSec: 10 }
+    ]
+  },
+  openai: {
+    label: "OpenAI",
+    endpoint: "https://api.openai.com/v1/audio/transcriptions",
+    keyPrefix: "sk-",
+    keyUrl: "https://platform.openai.com/api-keys",
+    keyHelp: "Crie a chave em <a href=\"https://platform.openai.com/api-keys\" target=\"_blank\" rel=\"noopener\">platform.openai.com/api-keys</a> " +
+      "(a chave começa com <b>sk-</b>; a API é cobrada à parte do ChatGPT e precisa de créditos na conta).",
+    models: [
+      { id: "gpt-4o-transcribe-diarize", label: "gpt-4o-transcribe-diarize — identifica quem fala",
+        usdPerHour: 0.36, rateLabel: "US$ 0,006 por minuto de áudio", diarize: true, minBillSec: 0 },
+      { id: "whisper-1", label: "whisper-1 — tempos por trecho, sem identificar falantes",
+        usdPerHour: 0.36, rateLabel: "US$ 0,006 por minuto de áudio", diarize: false, minBillSec: 0 }
+    ]
+  }
+};
+var AI_STORAGE_KEY = "anotacoes-reunioes:transcricao-ia";
+var aiSettings = { provider: "gemini", models: {}, keys: {} };
+try {
+  var savedAI = JSON.parse(localStorage.getItem(AI_STORAGE_KEY) || "null");
+  if (savedAI && AI_PROVIDERS[savedAI.provider]) aiSettings = savedAI;
+  if (!aiSettings.models) aiSettings.models = {};
+  if (!aiSettings.keys) aiSettings.keys = {};
+} catch (e) { /* localStorage indisponível: a chave vale só nesta sessão */ }
+function persistAISettings(){
+  try { localStorage.setItem(AI_STORAGE_KEY, JSON.stringify(aiSettings)); }
+  catch (e) { /* sem localStorage, mantém em memória */ }
+}
+function aiProvider(){ return AI_PROVIDERS[aiSettings.provider]; }
+function aiModel(){
+  var models = aiProvider().models;
+  var id = aiSettings.models[aiSettings.provider];
+  for (var i=0;i<models.length;i++) if (models[i].id === id) return models[i];
+  return models[0];
+}
+function fmtUSD(v){
+  var s = v < 0.01 ? v.toFixed(4) : (v < 1 ? v.toFixed(3) : v.toFixed(2));
+  s = s.replace(/0+$/,"").replace(/\.$/,"");
+  return "US$ " + s.replace(".", ",");
+}
+function fmtBytes(n){
+  if (!n && n !== 0) return "";
+  if (n < 1024) return n + " B";
+  if (n < 1024*1024) return (n/1024).toFixed(0) + " KB";
+  return (n/(1024*1024)).toFixed(1).replace(".", ",") + " MB";
+}
+function audioDurationSec(){
+  var p = $("audioPlayer");
+  if (p && isFinite(p.duration) && p.duration > 0) return p.duration;
+  return cur().durationSec || 0;
+}
+function aiCostEstimate(durationSec){
+  var model = aiModel();
+  var billed = Math.max(durationSec || 0, model.minBillSec || 0);
+  return billed / 3600 * model.usdPerHour;
+}
+function updateAICost(){
+  var el = $("aiCost");
+  if (!el) return;
+  var m = cur(), model = aiModel(), dur = audioDurationSec();
+  var html = esc(aiProvider().label) + " · " + esc(model.id) + ": <b>" + esc(model.rateLabel) + "</b>";
+  if (m.audioBlob && dur > 0){
+    html += " · este áudio (" + fmtTime(dur) + ", " + fmtBytes(m.audioBlob.size) + ") ≈ <b>" +
+      fmtUSD(aiCostEstimate(dur)) + "</b>" + (model.gemini ? " na camada paga (grátis dentro dos limites gratuitos)" : "");
+    if (m.audioBlob.size > 25*1024*1024)
+      html += " · <b>arquivo acima de 25 MB</b> — pode passar do limite do provedor";
+  } else if (m.audioBlob){
+    html += " · áudio pronto (" + fmtBytes(m.audioBlob.size) + ")";
+  } else {
+    html += " · grave ou importe um áudio para transcrever";
+  }
+  el.innerHTML = html;
+}
+function renderAISettings(){
+  var prov = aiProvider(), model = aiModel();
+  $("aiProvider").value = aiSettings.provider;
+  $("aiModel").innerHTML = prov.models.map(function(mo){
+    return '<option value="'+esc(mo.id)+'"'+(mo.id===model.id?" selected":"")+'>'+esc(mo.label)+'</option>';
+  }).join("");
+  $("aiKeyProviderLbl").textContent = "(" + prov.label + ")";
+  $("aiPrivacyProvider").textContent = prov.label;
+  $("aiPrivacyExtra").textContent = prov.privacyExtra || "";
+  $("aiKeyHelp").innerHTML = prov.keyHelp;
+  var saved = aiSettings.keys[aiSettings.provider] || "";
+  var input = $("aiKey");
+  input.value = "";
+  input.type = "password";
+  $("btnToggleKey").textContent = "Mostrar";
+  input.placeholder = saved
+    ? "Chave salva neste aparelho (••••" + saved.slice(-4) + ") — cole outra para trocar"
+    : "Cole sua chave " + prov.label + " aqui (ex.: " + prov.keyPrefix + "…)";
+  $("aiKeyStatus").innerHTML = saved
+    ? '<span class="ok">Chave de ' + esc(prov.label) + ' salva neste aparelho</span> (••••' + esc(saved.slice(-4)) + '). Ela não sai daqui, exceto para autenticar no próprio provedor.'
+    : 'Nenhuma chave de ' + esc(prov.label) + ' salva ainda neste aparelho.';
+  $("btnDeleteKey").disabled = !saved;
+  updateAICost();
+}
+function setAIError(msg){
+  var box = $("aiError");
+  box.textContent = msg || "";
+  box.classList.toggle("show", !!msg);
+  if (msg) $("aiOk").classList.remove("show");
+}
+function setAIOk(html){
+  var box = $("aiOk");
+  box.innerHTML = html || "";
+  box.classList.toggle("show", !!html);
+  if (html) $("aiError").classList.remove("show");
+}
+var aiJob = { xhr: null, abort: null, timer: null, startedAt: 0, uploaded: false, phase: null, lastPct: null };
+function setAIProgress(phase, pct){
+  var box = $("aiProgress"), fill = $("aiProgressFill"), lbl = $("aiProgressLbl");
+  if (!phase){ box.classList.remove("show"); return; }
+  box.classList.add("show");
+  var elapsedSec = Math.floor((Date.now() - aiJob.startedAt) / 1000);
+  if (pct != null){
+    box.classList.remove("indeterminate");
+    fill.style.width = Math.max(2, Math.min(100, pct)) + "%";
+    lbl.textContent = phase + " " + Math.round(pct) + "% · " + elapsedSec + "s";
+  } else {
+    box.classList.add("indeterminate");
+    fill.style.width = "";
+    lbl.textContent = phase + " · " + elapsedSec + "s decorridos";
+  }
+}
+function aiAudioFileName(m){
+  var name = m.audioName || "";
+  if (/\.(webm|mp3|mp4|mpeg|mpga|m4a|ogg|wav|flac)$/i.test(name)) return name;
+  var type = (m.audioBlob && m.audioBlob.type) || "";
+  var ext = type.indexOf("mp4") >= 0 ? "mp4"
+    : type.indexOf("mpeg") >= 0 ? "mp3"
+    : type.indexOf("ogg") >= 0 ? "ogg"
+    : type.indexOf("wav") >= 0 ? "wav"
+    : type.indexOf("flac") >= 0 ? "flac"
+    : type.indexOf("m4a") >= 0 ? "m4a" : "webm";
+  return slugName(m) + "." + ext;
+}
+function getAIKey(){
+  var typed = $("aiKey").value.trim();
+  if (typed){
+    aiSettings.keys[aiSettings.provider] = typed;
+    persistAISettings();
+    renderAISettings();
+    return typed;
+  }
+  return aiSettings.keys[aiSettings.provider] || "";
+}
+function scrollToAIPanel(focusKey){
+  var panel = $("aiPanel");
+  if (panel) panel.scrollIntoView({ behavior: "smooth", block: "start" });
+  if (focusKey) setTimeout(function(){ $("aiKey").focus(); }, 450);
+}
+function aiRecoverAction(){
+  if (!getAIKey()){
+    scrollToAIPanel(true);
+    setAIError("Cole e salve sua chave de " + aiProvider().label + " para transcrever com IA. " +
+      "A Groq tem plano gratuito sem cartão — o link para criar a chave está logo acima do campo.");
+    toast("Falta a chave de API. Cole no painel Transcrição com IA.");
+    return;
+  }
+  scrollToAIPanel(false);
+  transcribeWithAI();
+}
+function transcribeWithAI(){
+  var m = cur(), prov = aiProvider(), model = aiModel();
+  setAIError(""); setAIOk("");
+  if (aiJob.xhr || aiJob.abort) return;
+  if (rec.state !== "idle"){ toast("Encerre a gravação antes de transcrever com IA."); return; }
+  if (playback.active){ toast("Pare a transcrição reproduzindo o áudio antes de usar a IA."); return; }
+  if (!m.audioBlob){
+    setAIError("Nenhum áudio nesta reunião para enviar. Grave pelo microfone ou toque em “Importar arquivo de áudio” " +
+      "(se você baixou a gravação de 54s, importe esse arquivo .webm).");
+    toast("Grave ou importe um áudio primeiro.");
+    return;
+  }
+  var key = getAIKey();
+  if (!key){
+    setAIError("Cole e salve sua chave de " + prov.label + " no campo acima. Ela fica guardada só neste aparelho.");
+    scrollToAIPanel(true);
+    toast("Falta a chave de API da " + prov.label + ".");
+    return;
+  }
+  if (model.gemini){ transcribeWithGemini(m, prov, model, key); return; }
+  if (aiSettings.provider === "openai" && m.audioBlob.size > 25*1024*1024){
+    setAIError("Este arquivo tem " + fmtBytes(m.audioBlob.size) + " e a OpenAI aceita no máximo 25 MB por envio. " +
+      "Use a Groq (limite maior no plano pago), comprima o áudio ou divida em partes menores.");
+    toast("Arquivo acima do limite de 25 MB da OpenAI.");
+    return;
+  }
+
+  var lang = ({ "pt-BR":"pt", "en-US":"en", "es-ES":"es" })[$("mLang").value] || "pt";
+  var form = new FormData();
+  form.append("file", m.audioBlob, aiAudioFileName(m));
+  form.append("model", model.id);
+  form.append("language", lang);
+  if (model.diarize){
+    form.append("response_format", "diarized_json");
+    form.append("chunking_strategy", "auto");
+  } else {
+    form.append("response_format", "verbose_json");
+    form.append("timestamp_granularities[]", "segment");
+    form.append("temperature", "0");
+    if (m.participants.length)
+      form.append("prompt", "Reunião com " + m.participants.join(", ") + ".");
+  }
+
+  var xhr = new XMLHttpRequest();
+  aiJob.xhr = xhr; aiJob.uploaded = false; aiJob.phase = null; aiJob.lastPct = null; aiJob.startedAt = Date.now();
+  $("btnTranscribeAI").disabled = true;
+  $("btnCancelAI").hidden = false;
+  aiJob.timer = setInterval(function(){
+    setAIProgress(aiJob.uploaded
+      ? "Áudio enviado. Transcrevendo na " + prov.label + " (" + model.id + ")…"
+      : "Enviando o áudio para a " + prov.label + "…", aiJob.uploaded ? null : aiJob.lastPct);
+  }, 500);
+  setAIProgress("Enviando o áudio para a " + prov.label + "…", 0);
+
+  function finish(){
+    clearInterval(aiJob.timer);
+    aiJob.xhr = null;
+    $("btnTranscribeAI").disabled = false;
+    $("btnCancelAI").hidden = true;
+    setAIProgress(null);
+  }
+  xhr.upload.onprogress = function(ev){
+    if (ev.lengthComputable){
+      aiJob.lastPct = ev.loaded / ev.total * 100;
+      if (aiJob.lastPct >= 100) aiJob.uploaded = true;
+      setAIProgress(aiJob.uploaded
+        ? "Áudio enviado. Transcrevendo na " + prov.label + " (" + model.id + ")…"
+        : "Enviando o áudio para a " + prov.label + "…",
+        aiJob.uploaded ? null : aiJob.lastPct);
+    }
+  };
+  xhr.onload = function(){
+    var secs = Math.max(1, Math.round((Date.now() - aiJob.startedAt) / 1000));
+    var data = null;
+    try { data = JSON.parse(xhr.responseText); } catch (e) { /* corpo não-JSON tratado abaixo */ }
+    finish();
+    if (xhr.status < 200 || xhr.status >= 300){
+      var err = data && data.error ? data.error : null;
+      var detail = err
+        ? (err.message || JSON.stringify(err)) +
+          (err.code ? " [código: " + err.code + "]" : "") +
+          (err.type ? " [tipo: " + err.type + "]" : "")
+        : (xhr.responseText || "").slice(0, 500);
+      var hint = xhr.status === 401 ? "\nConfira se a chave foi colada inteira e é do provedor escolhido (" + prov.label + ")."
+        : xhr.status === 429 ? "\nLimite de uso ou falta de créditos no provedor. Aguarde um pouco ou confira sua conta."
+        : xhr.status === 413 ? "\nArquivo grande demais para o provedor. Comprima, divida o áudio ou tente o outro provedor."
+        : xhr.status === 400 ? "\nConfira o formato do arquivo (webm, mp3, m4a, ogg, wav…) e o modelo escolhido."
+        : "";
+      setAIError("Erro da API " + prov.label + " (HTTP " + xhr.status + "): " + detail + hint);
+      toast("A API " + prov.label + " recusou a transcrição (HTTP " + xhr.status + "). Veja o erro exato no painel.");
+      return;
+    }
+    if (!data){
+      setAIError("A API " + prov.label + " respondeu (HTTP " + xhr.status + "), mas não em JSON: " +
+        (xhr.responseText || "").slice(0, 500));
+      return;
+    }
+    applyAITranscription(data, prov, model, secs);
+  };
+  xhr.onerror = function(){
+    finish();
+    setAIError("Falha de rede ao falar com a API " + prov.label + " (" + prov.endpoint + "). " +
+      "O navegador não detalha o motivo: confira a internet do aparelho e tente de novo. " +
+      "Se persistir, troque de provedor acima — o áudio continua salvo nesta reunião.");
+    toast("Falha de rede ao enviar para a " + prov.label + ". Veja o painel de IA.");
+  };
+  xhr.onabort = function(){
+    finish();
+    setAIError("Envio cancelado. O áudio continua salvo — toque em “Transcrever com IA” para tentar de novo.");
+    toast("Transcrição com IA cancelada.");
+  };
+  xhr.open("POST", prov.endpoint, true);
+  xhr.setRequestHeader("Authorization", "Bearer " + key);
+  xhr.send(form);
+}
+/* ----- Gemini: generateContent (inline até ~14 MB; acima, Files API) ----- */
+function geminiMime(m){
+  var type = ((m.audioBlob && m.audioBlob.type) || "").split(";")[0].trim().toLowerCase();
+  var byExt = { webm:"audio/webm", mp3:"audio/mp3", mp4:"audio/mp4", m4a:"audio/mp4",
+                ogg:"audio/ogg", wav:"audio/wav", flac:"audio/flac", aac:"audio/aac", aiff:"audio/aiff" };
+  var ext = (aiAudioFileName(m).split(".").pop() || "").toLowerCase();
+  if (!type || type === "application/octet-stream") type = byExt[ext] || "audio/webm";
+  if (type === "audio/x-m4a" || type === "audio/m4a") type = "audio/mp4";
+  if (type === "audio/mpeg") type = "audio/mp3";
+  if (type === "audio/x-wav") type = "audio/wav";
+  return type;
+}
+function geminiPrompt(m){
+  var langName = ({ "pt-BR":"português brasileiro", "en-US":"inglês", "es-ES":"espanhol" })[$("mLang").value] || "português brasileiro";
+  return "Transcreva fielmente o áudio desta reunião em " + langName + ".\n" +
+    "Regras:\n" +
+    "- Separe por falante usando exatamente os rótulos \"Falante 1\", \"Falante 2\", \"Falante 3\" etc., " +
+    "mantendo o mesmo número para a mesma voz do início ao fim.\n" +
+    (m.participants.length
+      ? "- Participantes conhecidos (use estes nomes na grafia, mas mantenha os rótulos Falante N): " + m.participants.join(", ") + ".\n"
+      : "") +
+    "- Um segmento por turno de fala (ou por grupo curto de frases do mesmo falante).\n" +
+    "- start = segundo em que o trecho começa, contado do início do áudio.\n" +
+    "- Transcreva o que foi dito, com pontuação; não resuma, não comente e não invente falas.\n" +
+    "- Trecho incompreensível: escreva [inaudível].\n" +
+    "- Se não houver fala, devolva a lista de segmentos vazia.";
+}
+function geminiErrorText(prov, status, data, raw){
+  var err = data && data.error ? data.error : null;
+  var detail = err
+    ? (err.message || JSON.stringify(err)) +
+      (err.status ? " [status: " + err.status + "]" : "") +
+      (err.code && err.code !== status ? " [código: " + err.code + "]" : "")
+    : (raw || "").slice(0, 500);
+  var hint = (status === 400 && /api key/i.test(detail))
+      ? "\nConfira se a chave do AI Studio foi colada inteira."
+    : status === 403 ? "\nA chave não tem permissão para este modelo/projeto, ou a API não está ativada nele. Confira no AI Studio."
+    : status === 404 ? "\nModelo não encontrado para esta chave. Troque o modelo no seletor acima."
+    : status === 429 ? "\nLimite da camada gratuita atingido (ou falta de créditos). Aguarde o limite renovar, ative faturamento no projeto ou use Groq/OpenAI."
+    : status === 400 ? "\nConfira o formato do áudio (webm, mp3, m4a, ogg, wav, flac) e tente de novo."
+    : "";
+  return "Erro da API " + prov.label + " (HTTP " + status + "): " + detail + hint;
+}
+function transcribeWithGemini(m, prov, model, key){
+  var mime = geminiMime(m);
+  var controller = (window.AbortController) ? new AbortController() : null;
+  aiJob.abort = controller; aiJob.phase = "Preparando o áudio…"; aiJob.lastPct = null;
+  aiJob.startedAt = Date.now();
+  $("btnTranscribeAI").disabled = true;
+  $("btnCancelAI").hidden = false;
+  aiJob.timer = setInterval(function(){
+    setAIProgress(aiJob.phase, aiJob.lastPct);
+  }, 500);
+  setAIProgress(aiJob.phase, null);
+
+  function finish(){
+    clearInterval(aiJob.timer);
+    aiJob.abort = null; aiJob.xhr = null; aiJob.phase = null; aiJob.lastPct = null;
+    $("btnTranscribeAI").disabled = false;
+    $("btnCancelAI").hidden = true;
+    setAIProgress(null);
+  }
+  function fail(msg, toastMsg){
+    finish();
+    setAIError(msg);
+    toast(toastMsg || "A transcrição com Gemini falhou. Veja o erro exato no painel.");
+  }
+  function fetchJson(url, options){
+    options = options || {};
+    options.headers = options.headers || {};
+    options.headers["x-goog-api-key"] = key;
+    if (controller) options.signal = controller.signal;
+    return fetch(url, options).then(function(res){
+      return res.text().then(function(raw){
+        var data = null;
+        try { data = JSON.parse(raw); } catch (e) { /* tratado abaixo */ }
+        if (!res.ok) throw { status: res.status, data: data, raw: raw };
+        if (!data) throw { status: res.status, data: null, raw: raw };
+        return { data: data, headers: res.headers };
+      });
+    });
+  }
+  function blobToBase64(blob){
+    return new Promise(function(resolve, reject){
+      var reader = new FileReader();
+      reader.onload = function(){
+        var s = String(reader.result || "");
+        resolve(s.slice(s.indexOf(",") + 1));
+      };
+      reader.onerror = function(){ reject(new Error("Não consegui ler o arquivo de áudio neste aparelho.")); };
+      reader.readAsDataURL(blob);
+    });
+  }
+  function uploadViaFilesAPI(){
+    aiJob.phase = "Arquivo grande: enviando pela Files API do Google…";
+    aiJob.lastPct = null; setAIProgress(aiJob.phase, null);
+    return fetchJson("https://generativelanguage.googleapis.com/upload/v1beta/files", {
+      method: "POST",
+      headers: {
+        "Content-Type": "application/json",
+        "X-Goog-Upload-Protocol": "resumable",
+        "X-Goog-Upload-Command": "start",
+        "X-Goog-Upload-Header-Content-Length": String(m.audioBlob.size),
+        "X-Goog-Upload-Header-Content-Type": mime
+      },
+      body: JSON.stringify({ file: { display_name: aiAudioFileName(m) } })
+    }).then(function(start){
+      var uploadUrl = start.headers.get("x-goog-upload-url");
+      if (!uploadUrl) throw { status: 0, data: null, raw: "A Files API não devolveu a URL de upload (x-goog-upload-url)." };
+      return new Promise(function(resolve, reject){
+        var xhr = new XMLHttpRequest();
+        aiJob.xhr = xhr;
+        xhr.upload.onprogress = function(ev){
+          if (ev.lengthComputable){
+            aiJob.lastPct = ev.loaded / ev.total * 100;
+            aiJob.phase = "Enviando o áudio para o Google (Files API)…";
+            setAIProgress(aiJob.phase, aiJob.lastPct >= 100 ? null : aiJob.lastPct);
+          }
+        };
+        xhr.onload = function(){
+          aiJob.xhr = null; aiJob.lastPct = null;
+          var data = null;
+          try { data = JSON.parse(xhr.responseText); } catch (e) { /* abaixo */ }
+          if (xhr.status < 200 || xhr.status >= 300 || !data || !data.file)
+            reject({ status: xhr.status, data: data, raw: xhr.responseText });
+          else resolve(data.file);
+        };
+        xhr.onerror = function(){ aiJob.xhr = null; reject({ network: true }); };
+        xhr.onabort = function(){ aiJob.xhr = null; reject({ aborted: true }); };
+        xhr.open("POST", uploadUrl, true);
+        xhr.setRequestHeader("Content-Length", String(m.audioBlob.size));
+        xhr.setRequestHeader("X-Goog-Upload-Offset", "0");
+        xhr.setRequestHeader("X-Goog-Upload-Command", "upload, finalize");
+        xhr.send(m.audioBlob);
+      });
+    }).then(function(file){
+      /* espera o Google processar o arquivo */
+      var tries = 0;
+      function poll(){
+        if (!file.state || file.state === "ACTIVE") return Promise.resolve(file);
+        if (file.state === "FAILED")
+          throw { status: 0, data: null, raw: "O Google não conseguiu processar este arquivo de áudio (estado FAILED na Files API)." };
+        if (++tries > 60)
+          throw { status: 0, data: null, raw: "O arquivo ficou em processamento no Google por mais de 2 minutos. Tente de novo." };
+        aiJob.phase = "Áudio enviado. O Google está processando o arquivo…";
+        setAIProgress(aiJob.phase, null);
+        return new Promise(function(r){ setTimeout(r, 2000); })
+          .then(function(){
+            return fetchJson("https://generativelanguage.googleapis.com/v1beta/" + file.name, { method: "GET" });
+          })
+          .then(function(res){ file = res.data; return poll(); });
+      }
+      return poll();
+    });
+  }
+
+  var audioPartPromise;
+  if (m.audioBlob.size <= 14*1024*1024){
+    aiJob.phase = "Preparando o áudio para enviar ao Gemini…";
+    audioPartPromise = blobToBase64(m.audioBlob).then(function(b64){
+      aiJob.phase = "Transcrevendo no Gemini (" + model.id + ")…";
+      setAIProgress(aiJob.phase, null);
+      return { inlineData: { mimeType: mime, data: b64 } };
+    });
+  } else {
+    audioPartPromise = uploadViaFilesAPI().then(function(file){
+      aiJob.phase = "Transcrevendo no Gemini (" + model.id + ")…";
+      setAIProgress(aiJob.phase, null);
+      return { fileData: { mimeType: file.mimeType || mime, fileUri: file.uri } };
+    });
+  }
+
+  audioPartPromise.then(function(audioPart){
+    var body = {
+      contents: [{ parts: [{ text: geminiPrompt(m) }, audioPart] }],
+      generationConfig: {
+        temperature: 0.1,
+        maxOutputTokens: 65536,
+        thinkingConfig: { thinkingBudget: 0 },
+        responseMimeType: "application/json",
+        responseSchema: {
+          type: "OBJECT",
+          properties: {
+            segments: {
+              type: "ARRAY",
+              items: {
+                type: "OBJECT",
+                properties: {
+                  start: { type: "NUMBER" },
+                  speaker: { type: "STRING" },
+                  text: { type: "STRING" }
+                },
+                required: ["start", "speaker", "text"]
+              }
+            }
+          },
+          required: ["segments"]
+        }
+      }
+    };
+    return fetchJson(prov.endpoint + "/models/" + model.id + ":generateContent", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify(body)
+    });
+  }).then(function(res){
+    var secs = Math.max(1, Math.round((Date.now() - aiJob.startedAt) / 1000));
+    var data = res.data;
+    finish();
+    if (data.promptFeedback && data.promptFeedback.blockReason){
+      setAIError("O Gemini bloqueou o processamento deste áudio (motivo: " +
+        data.promptFeedback.blockReason + "). Tente outro provedor acima.");
+      toast("O Gemini bloqueou este áudio. Veja o painel de IA.");
+      return;
+    }
+    var cand = data.candidates && data.candidates[0];
+    var text = "";
+    if (cand && cand.content && cand.content.parts)
+      text = cand.content.parts.map(function(p){ return p.text || ""; }).join("");
+    if (!text.trim()){
+      setAIError("O Gemini respondeu sem texto de transcrição" +
+        (cand && cand.finishReason ? " (finishReason: " + cand.finishReason + ")" : "") +
+        ". Confira o áudio no player e tente de novo, ou use outro provedor.");
+      toast("O Gemini não devolveu transcrição. Veja o painel de IA.");
+      return;
+    }
+    var parsed = null;
+    try { parsed = JSON.parse(text); } catch (e) { /* tenta o formato em linhas abaixo */ }
+    var segments = parsed && Array.isArray(parsed.segments) ? parsed.segments : parseGeminiLines(text);
+    var note = (cand && cand.finishReason === "MAX_TOKENS")
+      ? " <b>Atenção:</b> a resposta atingiu o limite de saída e a transcrição pode estar incompleta no final — confira o último trecho."
+      : "";
+    applyAITranscription({ segments: segments }, prov, model, secs, note);
+  }).catch(function(err){
+    if (err && (err.aborted || err.name === "AbortError")){
+      fail("Envio cancelado. O áudio continua salvo — toque em “Transcrever com IA” para tentar de novo.",
+           "Transcrição com IA cancelada.");
+    } else if (err && err.network){
+      fail("Falha de rede ao enviar o áudio para o Google (Files API). Confira a internet do aparelho e tente de novo. " +
+           "O áudio continua salvo nesta reunião.");
+    } else if (err && typeof err.status === "number" && err.status > 0){
+      fail(geminiErrorText(prov, err.status, err.data, err.raw),
+           "A API Gemini recusou a transcrição (HTTP " + err.status + "). Veja o erro exato no painel.");
+    } else if (err && err.raw){
+      fail("Erro na transcrição com Gemini: " + err.raw);
+    } else {
+      fail("Falha ao falar com a API Gemini (" + prov.endpoint + "): " +
+           ((err && err.message) || "erro de rede") +
+           ". Confira a internet do aparelho e tente de novo — o áudio continua salvo.");
+    }
+  });
+}
+function parseGeminiLines(text){
+  var out = [];
+  String(text).split(/\r?\n/).forEach(function(line){
+    line = line.trim().replace(/^[-*]\s*/, "");
+    if (!line) return;
+    var t = null, speaker = "Falante 1", body = line;
+    var mt = body.match(/^\[?(\d{1,2}):(\d{2})(?::(\d{2}))?\]?\s*[-–]?\s*(.*)$/);
+    if (mt){
+      t = mt[3] != null ? (+mt[1])*3600 + (+mt[2])*60 + (+mt[3]) : (+mt[1])*60 + (+mt[2]);
+      body = mt[4];
+    }
+    var mw = body.match(/^(Falante\s*\d+|[^:]{1,30}):\s+(.+)$/i);
+    if (mw){ speaker = mw[1].trim(); body = mw[2]; }
+    if (body.trim()) out.push({ start: t, speaker: speaker, text: body.trim() });
+  });
+  return out;
+}
+function applyAITranscription(data, prov, model, secs, note){
+  var m = cur();
+  var rawSegs = Array.isArray(data.segments) ? data.segments : [];
+  var speakerMap = {}, speakerCount = 0;
+  var segs = [];
+  rawSegs.forEach(function(s){
+    var text = (s.text || "").trim();
+    if (!text || !/[\p{L}\p{N}]/u.test(text)) return;
+    var speaker = "Falante 1";
+    if (s.speaker){
+      if (!speakerMap[s.speaker]) speakerMap[s.speaker] = "Falante " + (++speakerCount);
+      speaker = speakerMap[s.speaker];
+    }
+    var t = typeof s.start === "number" ? s.start : null;
+    var prev = segs[segs.length - 1];
+    /* junta fragmentos seguidos do mesmo falante para a leitura e a renomeação */
+    if (prev && prev.speaker === speaker && t != null && prev.end != null &&
+        t - prev.end <= 1.5 && (prev.text.length + text.length) <= 420){
+      prev.text += " " + text;
+      prev.end = typeof s.end === "number" ? s.end : t;
+    } else {
+      segs.push({ speaker: speaker, text: text, t: t,
+                  end: typeof s.end === "number" ? s.end : t, marker: false });
+    }
+  });
+  if (!segs.length && data.text && data.text.trim()){
+    segs.push({ speaker: "Falante 1", text: data.text.trim(), t: 0, end: null, marker: false });
+  }
+  if (!segs.length){
+    setAIError("A API " + prov.label + " processou o áudio, mas não encontrou falas nele " +
+      "(silêncio, volume muito baixo ou só ruído). Confira o áudio no player e tente de novo, " +
+      "ou use o caminho “ouvir e digitar” na aba Transcrição.");
+    toast("A IA não encontrou falas neste áudio.");
+    return;
+  }
+  segs.forEach(function(s){ delete s.end; });
+  var mode = $("aiMode").value;
+  if (mode === "append"){
+    m.segments = m.segments.concat(segs);
+  } else {
+    var kept = m.segments.filter(function(s){ return s.speaker === "Nota" || s.marker; });
+    m.segments = kept.concat(segs).sort(function(a, b){
+      return (a.t == null ? 1e9 : a.t) - (b.t == null ? 1e9 : b.t);
+    });
+  }
+  if (typeof data.duration === "number" && data.duration > 0)
+    m.durationSec = Math.round(data.duration);
+  editingSeg = -1;
+  markStale();
+  renderSegments(); renderStats(); renderLibrary(); renderRecover(); updateAICost();
+  var speakers = {};
+  segs.forEach(function(s){ speakers[s.speaker] = 1; });
+  var nSpeakers = Object.keys(speakers).length;
+  var summarized = generateSummary(true);
+  setAIOk("<b>Transcrição pronta:</b> " + segs.length + (segs.length === 1 ? " trecho" : " trechos") +
+    (nSpeakers > 1 ? " de " + nSpeakers + " falantes identificados" : "") +
+    " via " + esc(prov.label) + " · " + esc(model.id) + " em " + secs + "s" +
+    " · custo estimado " + fmtUSD(aiCostEstimate(audioDurationSec())) +
+    (model.gemini ? " na camada paga (grátis dentro dos limites gratuitos)" : "") + ". " +
+    (model.diarize
+      ? "Renomeie cada falante de uma vez na aba Transcrição (ex.: Falante 1 → Renan)."
+      : "Confira os trechos e troque o falante de cada um na aba Transcrição — a tesoura divide um trecho em frases.") +
+    (summarized ? " Resumo e tarefas já foram gerados." : "") + (note || ""));
+  switchTab("transcript");
+  toast("Transcrição com IA pronta: " + segs.length + (segs.length === 1 ? " trecho" : " trechos") + ".");
 }
 
 /* ================= render: tasks ================= */
@@ -1037,9 +1774,9 @@ function renderSummary(){
   if (!s){
     if (!m.segments.length && m.audioUrl){
       box.innerHTML = '<div class="empty">Ainda não há transcrição para resumir — mas o áudio desta reunião está salvo.<br>' +
-        'Na aba <b>Transcrição</b>, use a recuperação: ouça e digite, cole um texto pronto ou tente transcrever reproduzindo o áudio. ' +
+        'Toque em <b>Transcrever com IA</b> no painel acima (Gemini, Groq ou OpenAI), ou use a recuperação na aba Transcrição. ' +
         'Depois volte aqui e gere o resumo.<br><br>' +
-        '<button class="btn small gold" type="button" data-goto="transcript">Ir para a recuperação da transcrição</button></div>';
+        '<button class="btn small gold" type="button" data-goto="transcript">Ir para a transcrição</button></div>';
     } else if (!m.segments.length){
       box.innerHTML = '<div class="empty">Nenhum resumo ainda.<br>Grave uma reunião ou cole uma transcrição na aba Transcrição, depois toque em “Gerar resumo e tarefas”.</div>';
     } else {
@@ -1080,7 +1817,7 @@ function generateSummary(silent){
   if (!result){
     renderSummary();
     if (!silent) toast(m.audioUrl
-      ? "Ainda não há transcrição — o áudio está salvo. Recupere o texto na aba Transcrição e gere o resumo de novo."
+      ? "Ainda não há transcrição — o áudio está salvo. Toque em Transcrever com IA e gere o resumo de novo."
       : "Ainda não há transcrição. Grave ou cole o texto na aba Transcrição.");
     return false;
   }
@@ -1203,7 +1940,7 @@ function updateDiag(){
     level = "error";
     html = "<b>Transcrição ao vivo indisponível neste navegador.</b> " +
       "O reconhecimento de voz funciona no Chrome/Edge (celular e computador). " +
-      "O áudio grava normalmente aqui; depois, recupere o texto na aba Transcrição (ouvir e digitar, ou colar pronto).";
+      "O áudio grava normalmente aqui; depois, transcreva com IA (Gemini, Groq ou OpenAI) no painel abaixo.";
   } else if (!window.isSecureContext){
     level = "error";
     html = "<b>Transcrição ao vivo bloqueada:</b> a página não está em contexto seguro (HTTPS), " +
@@ -1213,8 +1950,8 @@ function updateDiag(){
     html = "<b>Transcrição ao vivo parou:</b> " + esc(recog.lastErrorMsg) +
       ' <span class="mono">(' + esc(recog.lastError) + ')</span>. ' +
       (rec.state !== "idle"
-        ? "O <b>áudio continua gravando</b> normalmente. Ao encerrar, recupere o texto na aba Transcrição."
-        : "Confira a permissão de microfone do navegador/app e tente gravar de novo — ou recupere o texto do áudio na aba Transcrição.");
+        ? "O <b>áudio continua gravando</b> normalmente. Ao encerrar, toque em <b>Transcrever com IA</b>."
+        : "Confira a permissão de microfone do navegador/app e tente gravar de novo — ou transcreva o áudio salvo com IA, no painel abaixo.");
   } else if (rec.state === "recording" || playback.active){
     var silentFor = (Date.now() - Math.max(recog.startedAt, recog.lastResultAt)) / 1000;
     if (recog.captured === 0 && silentFor > 15){
@@ -1222,7 +1959,7 @@ function updateDiag(){
       html = "<b>Nenhuma fala reconhecida ainda</b> (" + Math.round(silentFor) + "s). " +
         "Confira: internet ativa (a transcrição do Chrome usa a rede), permissão de microfone e fale perto do aparelho. " +
         "Em alguns celulares o reconhecimento disputa o microfone com a gravação de áudio. " +
-        "Não se preocupe: o <b>áudio está sendo salvo</b> e dá para recuperar o texto depois, na aba Transcrição." +
+        "Não se preocupe: o <b>áudio está sendo salvo</b> — ao encerrar, toque em <b>Transcrever com IA</b>." +
         (recog.lastError ? ' <span class="mono">último erro: ' + esc(recog.lastError) + " — " + esc(recog.lastErrorMsg) + "</span>" : "");
     } else {
       html = "<b>Transcrição ao vivo ativa</b> · " + recog.captured +
@@ -1234,8 +1971,9 @@ function updateDiag(){
   } else if (rec.state === "paused"){
     html = "<b>Gravação pausada.</b> A transcrição volta junto ao retomar. Trechos reconhecidos até aqui: " + recog.captured + ".";
   } else {
-    html = "<b>Transcrição ao vivo disponível</b> neste navegador (" + esc($("mLang").value) + "). " +
-      "Ela usa o serviço de voz do navegador e precisa de internet; o áudio é gravado em paralelo como garantia." +
+    html = "<b>Transcrição ao vivo disponível</b> neste navegador (" + esc($("mLang").value) + "), " +
+      "mas ela depende do serviço de voz do navegador e pode falhar (erro “network”). " +
+      "O áudio é gravado em paralelo como garantia — o caminho confiável é <b>Transcrever com IA</b> depois de encerrar." +
       (recog.lastError
         ? ' <span class="mono">na última gravação: ' + esc(recog.lastError) + " — " + esc(recog.lastErrorMsg) + "</span>" : "");
   }
@@ -1444,7 +2182,8 @@ function finishRecording(){
     m.audioBlob = new Blob(rec.chunks, {type:type});
     if (m.audioUrl && m.audioName.indexOf("gravacao")===0) URL.revokeObjectURL(m.audioUrl);
     m.audioUrl = URL.createObjectURL(m.audioBlob);
-    m.audioName = "gravacao-" + slugName(m) + ".webm";
+    var ext = type.indexOf("mp4") >= 0 ? "mp4" : type.indexOf("ogg") >= 0 ? "ogg" : "webm";
+    m.audioName = "gravacao-" + slugName(m) + "." + ext;
   }
   if (rec.stream) rec.stream.getTracks().forEach(function(t){ t.stop(); });
   if (rec.audioCtx) rec.audioCtx.close().catch(function(){});
@@ -1458,9 +2197,9 @@ function finishRecording(){
     /* áudio salvo, transcrição vazia: explica e leva à recuperação */
     setStatus("Gravação encerrada e <b>áudio salvo</b>, mas a transcrição ao vivo não capturou falas" +
       (recog.lastError ? " (erro: " + esc(recog.lastError) + " — " + esc(recog.lastErrorMsg) + ")" : "") +
-      ". Recupere o texto na aba Transcrição, logo abaixo.");
+      ". Toque em Transcrever com IA (painel abaixo do gravador) para gerar o texto do áudio salvo.");
     switchTab("transcript");
-    toast("Áudio salvo, sem transcrição. Veja como recuperar o texto abaixo.");
+    toast("Áudio salvo, sem transcrição. Toque em Transcrever com IA.");
   } else {
     setStatus("Gravação encerrada. Confira os falantes na aba Transcrição e gere o resumo na aba Resumo.");
     if (generateSummary(true)) toast("Gravação encerrada — resumo e tarefas gerados.");
@@ -1617,10 +2356,71 @@ $("fileAudio").addEventListener("change", function(){
   var m = cur();
   m.audioUrl = URL.createObjectURL(f);
   m.audioName = f.name;
-  m.audioBlob = null;
+  m.audioBlob = f;   /* guarda o arquivo para poder enviar à transcrição com IA */
+  var probe = document.createElement("audio");
+  probe.preload = "metadata";
+  probe.onloadedmetadata = function(){
+    if (isFinite(probe.duration) && probe.duration > 0){
+      m.durationSec = Math.round(probe.duration);
+      renderStats(); renderLibrary(); updateAICost();
+      $("timer").textContent = fmtTime(m.durationSec);
+    }
+  };
+  probe.src = m.audioUrl;
   renderAudio(); renderSegments();
   switchTab("transcript");
-  toast("Áudio importado. Recupere a transcrição abaixo: ouça e digite, cole o texto ou tente transcrever reproduzindo.");
+  toast("Áudio importado. Toque em “Transcrever com IA” para gerar a transcrição (Gemini, Groq ou OpenAI).");
+});
+
+/* transcrição com IA: configurações e ações */
+renderAISettings();
+$("aiProvider").addEventListener("change", function(){
+  aiSettings.provider = this.value;
+  persistAISettings();
+  setAIError(""); setAIOk("");
+  renderAISettings();
+});
+$("aiModel").addEventListener("change", function(){
+  aiSettings.models[aiSettings.provider] = this.value;
+  persistAISettings();
+  updateAICost();
+});
+$("btnSaveKey").addEventListener("click", function(){
+  var typed = $("aiKey").value.trim();
+  if (!typed){
+    toast(aiSettings.keys[aiSettings.provider]
+      ? "A chave de " + aiProvider().label + " já está salva neste aparelho."
+      : "Cole a chave de " + aiProvider().label + " antes de salvar.");
+    $("aiKey").focus();
+    return;
+  }
+  aiSettings.keys[aiSettings.provider] = typed;
+  persistAISettings();
+  renderAISettings();
+  var prefix = aiProvider().keyPrefix;
+  toast(typed.indexOf(prefix) === 0
+    ? "Chave de " + aiProvider().label + " salva neste aparelho."
+    : "Chave salva. Só confira: chaves de " + aiProvider().label + " costumam começar com " + prefix + "…");
+});
+$("btnDeleteKey").addEventListener("click", function(){
+  delete aiSettings.keys[aiSettings.provider];
+  persistAISettings();
+  renderAISettings();
+  toast("Chave de " + aiProvider().label + " apagada deste aparelho.");
+});
+$("btnToggleKey").addEventListener("click", function(){
+  var input = $("aiKey");
+  var show = input.type === "password";
+  input.type = show ? "text" : "password";
+  this.textContent = show ? "Ocultar" : "Mostrar";
+});
+$("aiKey").addEventListener("keydown", function(ev){
+  if (ev.key === "Enter"){ ev.preventDefault(); $("btnSaveKey").click(); }
+});
+$("btnTranscribeAI").addEventListener("click", transcribeWithAI);
+$("btnCancelAI").addEventListener("click", function(){
+  if (aiJob.xhr) aiJob.xhr.abort();
+  if (aiJob.abort) aiJob.abort.abort();
 });
 
 $("btnSummary").addEventListener("click", function(){ generateSummary(false); });
@@ -1699,8 +2499,8 @@ $("fileBackup").addEventListener("change", function(){
 });
 
 $("speechNote").textContent = SR
-  ? "Transcrição automática pelo serviço de voz do navegador — em reunião sigilosa, avalie antes de gravar."
-  : "Este navegador não oferece transcrição automática; grave o áudio e recupere o texto depois, ou use Chrome/Edge.";
+  ? "Transcrição com IA envia o áudio ao provedor escolhido — em reunião sigilosa, avalie antes."
+  : "Transcrição com IA: Gemini, Groq ou OpenAI, com a sua chave guardada só neste aparelho.";
 
 /* ================= init ================= */
 newMeeting();
