@@ -216,6 +216,43 @@ details.paste textarea{width:100%;margin-top:12px;background:var(--bg2);border:1
   transition:opacity .25s,transform .25s;z-index:50;box-shadow:var(--shadow);max-width:92vw;text-align:center;
 }
 .toast.show{opacity:1;transform:translateX(-50%) translateY(0)}
+/* ---------- diagnóstico da transcrição ---------- */
+.diag{margin-top:14px;border:1px solid var(--line);border-radius:12px;padding:12px 14px;font-size:.9rem;background:var(--bg2);color:var(--muted)}
+.diag b{color:var(--ink)}
+.diag.warn{border-color:var(--gold);background:rgba(245,158,11,.09);color:var(--ink)}
+.diag.error{border-color:var(--red);background:rgba(239,68,68,.09);color:var(--ink)}
+.diag .mono{font-family:"IBM Plex Mono",monospace;font-size:.8rem;color:var(--faint)}
+.live-caption{display:none;margin-top:12px;padding:11px 14px;border:1px dashed var(--line);border-radius:10px;color:var(--muted);font-style:italic;overflow-wrap:anywhere}
+.live-caption.show{display:block}
+.live-caption .who{color:var(--blue);font-weight:700;font-style:normal}
+
+/* ---------- recuperação e falantes ---------- */
+.recover{border:1px solid var(--gold);background:rgba(245,158,11,.07);border-radius:12px;padding:16px;margin-bottom:16px}
+.recover h3{margin:0 0 6px;font-size:1rem}
+.recover p{margin:0 0 10px;color:var(--muted);font-size:.92rem}
+.recover textarea{width:100%;background:var(--bg2);border:1px solid var(--line);border-radius:10px;padding:11px 13px;min-height:110px;resize:vertical}
+.recover .path{margin-top:14px;padding-top:14px;border-top:1px solid var(--line)}
+.recover .path:first-of-type{border-top:none;padding-top:0}
+.recover .path b.t{display:block;margin-bottom:6px}
+.playback-status{font-size:.88rem;color:var(--muted);margin-top:8px;min-height:1.3em}
+.speaker-tools{border:1px solid var(--line);border-radius:12px;padding:14px 16px;margin-bottom:14px;background:var(--panel)}
+.speaker-tools h3{margin:0 0 4px;font-size:.98rem}
+.rename-row{display:flex;gap:8px;flex-wrap:wrap;align-items:center;margin-top:10px}
+.rename-row .from{font-weight:700;min-width:110px}
+.rename-row .from .n{color:var(--faint);font-weight:500;font-size:.82rem;font-family:"IBM Plex Mono",monospace}
+.rename-row input{flex:1 1 150px;background:var(--bg2);border:1px solid var(--line);border-radius:9px;padding:9px 12px;min-height:42px}
+.who-select{
+  background:var(--panel);border:1px solid var(--line);border-radius:8px;
+  padding:5px 8px;min-height:38px;font-weight:700;font-size:.88rem;color:var(--blue);
+  max-width:230px;margin-bottom:5px;
+}
+[data-theme="light"] .who-select{color:#1D5FD1}
+.stale-note{border:1px solid var(--gold);background:rgba(245,158,11,.09);border-radius:10px;padding:10px 13px;font-size:.9rem;margin-bottom:14px}
+.speed-sel{background:var(--bg2);border:1px solid var(--line);border-radius:9px;padding:8px 10px;min-height:42px}
+@media(max-width:679px){
+  .seg{grid-template-columns:56px minmax(0,1fr)}
+  .seg .acts{grid-column:2;justify-content:flex-end}
+}
 footer{margin-top:26px;color:var(--faint);font-size:.8rem;font-family:"IBM Plex Mono",monospace;display:flex;gap:14px;flex-wrap:wrap}
 input[type=file]{display:none}
 @media print{
@@ -283,9 +320,11 @@ input[type=file]{display:none}
           </div>
         </div>
         <canvas id="level" width="900" height="76" aria-hidden="true"></canvas>
+        <div class="live-caption" id="liveCaption" aria-live="polite"></div>
+        <div class="diag" id="diagBox" role="status"></div>
 
         <div class="speakers">
-          <span class="lbl">Quem está falando agora (toque para trocar durante a gravação)</span>
+          <span class="lbl">Quem está falando agora (opcional — não precisa trocar em tempo real: dá para identificar cada trecho depois, na aba Transcrição)</span>
           <div class="chips" id="speakerChips"></div>
         </div>
 
@@ -313,6 +352,8 @@ input[type=file]{display:none}
         <!-- TRANSCRIPT -->
         <section class="view on" id="view-transcript">
           <div class="interim" id="interim"></div>
+          <div id="recoverBox"></div>
+          <div id="speakerTools"></div>
           <div id="segments"></div>
 
           <form class="add-seg" id="addSegForm">
@@ -393,7 +434,7 @@ input[type=file]{display:none}
   </div>
 
   <footer>
-    <span>Anotações de Reuniões · v1.0</span>
+    <span>Anotações de Reuniões · v1.1</span>
     <span id="speechNote"></span>
   </footer>
 </div>
@@ -409,7 +450,7 @@ var uid = function(){ return "m" + Date.now().toString(36) + Math.random().toStr
 /* ================= state ================= */
 var meetings = [];
 var currentId = null;
-var currentSpeaker = "Eu";
+var currentSpeaker = "Falante 1";
 var deleteArmed = false;
 
 function newMeeting(){
@@ -422,6 +463,7 @@ function newMeeting(){
     durationSec: 0,
     segments: [],
     summary: null,
+    summaryStale: false,
     tasks: [],
     audioUrl: null,
     audioName: "",
@@ -430,7 +472,7 @@ function newMeeting(){
   };
   meetings.unshift(m);
   currentId = m.id;
-  currentSpeaker = "Eu";
+  currentSpeaker = "Falante 1";
   return m;
 }
 function cur(){
@@ -512,15 +554,18 @@ function renderStats(){
   $("countSeg").textContent = m.segments.length;
   $("countTask").textContent = open;
 }
-function speakerOptions(){
-  var m = cur(), opts = ["Eu"];
+function speakerOptions(extra){
+  var m = cur(), opts = ["Falante 1", "Eu"];
   m.participants.forEach(function(p){ if (opts.indexOf(p)<0) opts.push(p); });
-  opts.push("Outro");
+  m.segments.forEach(function(s){ if (s.speaker && opts.indexOf(s.speaker)<0) opts.push(s.speaker); });
+  if (extra && opts.indexOf(extra)<0) opts.push(extra);
+  if (opts.indexOf("Outro")<0) opts.push("Outro");
+  if (opts.indexOf("Nota")<0) opts.push("Nota");
   return opts;
 }
 function renderSpeakers(){
-  var opts = speakerOptions();
-  if (opts.indexOf(currentSpeaker)<0) currentSpeaker = "Eu";
+  var opts = speakerOptions().filter(function(n){ return n!=="Nota"; });
+  if (opts.indexOf(currentSpeaker)<0) currentSpeaker = "Falante 1";
   $("speakerChips").innerHTML = opts.map(function(name){
     return '<button type="button" class="chip'+(name===currentSpeaker?" on":"")+'" data-speaker="'+esc(name)+'">'+esc(name)+'</button>';
   }).join("");
@@ -531,11 +576,24 @@ function renderSpeakers(){
     });
   });
 }
+var audioRate = 1;
 function renderAudio(){
   var m = cur(), box = $("audioBox");
   if (m.audioUrl){
-    box.innerHTML = '<audio controls src="'+m.audioUrl+'"></audio>' +
-      '<div class="audio-row"><button class="btn small" id="btnDlAudio" type="button">Baixar áudio da gravação</button></div>';
+    box.innerHTML = '<audio id="audioPlayer" controls src="'+m.audioUrl+'"></audio>' +
+      '<div class="audio-row"><button class="btn small" id="btnDlAudio" type="button">Baixar áudio da gravação</button>' +
+      '<label style="color:var(--muted);font-size:.88rem">Velocidade ' +
+      '<select class="speed-sel" id="audioSpeed" aria-label="Velocidade de reprodução">' +
+      [0.75,1,1.25,1.5,2].map(function(r){
+        return '<option value="'+r+'"'+(r===audioRate?" selected":"")+'>'+String(r).replace(".",",")+'×</option>';
+      }).join("") + '</select></label></div>';
+    var player = $("audioPlayer");
+    if (player) player.playbackRate = audioRate;
+    var speed = $("audioSpeed");
+    if (speed) speed.addEventListener("change", function(){
+      audioRate = parseFloat(this.value) || 1;
+      var p = $("audioPlayer"); if (p) p.playbackRate = audioRate;
+    });
     var b = $("btnDlAudio");
     if (b) b.addEventListener("click", function(){
       if (m.audioBlob) download(slugName(m)+".webm", m.audioBlob);
@@ -543,6 +601,7 @@ function renderAudio(){
     });
   } else box.innerHTML = "";
   $("audioName").textContent = m.audioName || "";
+  renderRecover();
 }
 
 /* ================= render: library ================= */
@@ -575,7 +634,7 @@ function renderLibrary(){
     btn.addEventListener("click", function(){
       if (rec.state !== "idle"){ toast("Encerre a gravação antes de trocar de reunião."); return; }
       currentId = btn.getAttribute("data-open");
-      currentSpeaker = "Eu"; deleteArmed = false; syncDeleteBtn();
+      currentSpeaker = "Falante 1"; deleteArmed = false; syncDeleteBtn();
       renderAll();
       window.scrollTo({top:0, behavior:"smooth"});
     });
@@ -584,30 +643,64 @@ function renderLibrary(){
 
 /* ================= render: transcript ================= */
 var editingSeg = -1;
+function markStale(){
+  var m = cur();
+  if (m.summary && !m.summaryStale){ m.summaryStale = true; renderSummary(); }
+}
 function renderSegments(){
   var m = cur(), box = $("segments");
   if (!m.segments.length){
-    box.innerHTML = '<div class="empty">A transcrição aparece aqui.<br>Grave pelo microfone, adicione falas manualmente ou cole uma transcrição pronta abaixo.</div>';
+    box.innerHTML = '<div class="empty">A transcrição aparece aqui.<br>Grave pelo microfone, adicione falas manualmente ou cole uma transcrição pronta abaixo.' +
+      (m.audioUrl ? '<br><b>Você já tem um áudio salvo nesta reunião</b> — use a recuperação acima para transformar o áudio em texto.' : '') +
+      '</div>';
   } else {
     box.innerHTML = m.segments.map(function(s,i){
       var star = s.marker ? ' <svg style="width:14px;height:14px;vertical-align:-2px;color:var(--gold)" viewBox="0 0 24 24" fill="currentColor"><path d="M12 2.5l2.9 6 6.6.9-4.8 4.6 1.2 6.5L12 17.4l-5.9 3.1 1.2-6.5L2.5 9.4l6.6-.9z"/></svg>' : '';
+      var whoSel = '<select class="who-select" data-who="'+i+'" aria-label="Quem falou neste trecho">' +
+        speakerOptions(s.speaker).map(function(name){
+          return '<option value="'+esc(name)+'"'+(name===s.speaker?" selected":"")+'>'+esc(name)+'</option>';
+        }).join("") + '</select>' + star;
       var body;
       if (editingSeg === i){
         body = '<textarea id="segEdit">'+esc(s.text)+'</textarea>' +
           '<div class="row-btns"><button class="btn small primary" type="button" data-save="'+i+'">Salvar</button>' +
           '<button class="btn small" type="button" data-cancel="1">Cancelar</button></div>';
       } else {
-        body = '<span class="txt">'+esc(s.text)+'</span>';
+        body = '<div class="txt">'+esc(s.text)+'</div>';
       }
       return '<div class="seg'+(s.marker?" marker":"")+'">' +
         '<span class="time">'+fmtTime(s.t)+'</span>' +
-        '<div><span class="who">'+esc(s.speaker)+star+'</span>'+body+'</div>' +
+        '<div>'+whoSel+body+'</div>' +
         '<div class="acts">' +
+          '<button class="icon-btn" type="button" data-split="'+i+'" aria-label="Dividir trecho em frases" title="Dividir em frases"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="6" cy="6" r="2.6"/><circle cx="6" cy="18" r="2.6"/><path d="M8.2 7.8L20 19M8.2 16.2L20 5"/></svg></button>' +
           '<button class="icon-btn" type="button" data-edit="'+i+'" aria-label="Editar fala"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M17 3a2.8 2.8 0 1 1 4 4L7.5 20.5 2 22l1.5-5.5z"/></svg></button>' +
           '<button class="icon-btn" type="button" data-del="'+i+'" aria-label="Excluir fala"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M4 7h16M9 7V4h6v3m-8 0l1 13h8l1-13"/></svg></button>' +
         '</div></div>';
     }).join("");
   }
+  Array.prototype.forEach.call(box.querySelectorAll("[data-who]"), function(sel){
+    sel.addEventListener("change", function(){
+      var i = +sel.getAttribute("data-who");
+      cur().segments[i].speaker = sel.value;
+      markStale(); renderSpeakerTools(); renderLibrary();
+      toast("Trecho atribuído a " + sel.value + ".");
+    });
+  });
+  Array.prototype.forEach.call(box.querySelectorAll("[data-split]"), function(b){
+    b.addEventListener("click", function(){
+      var i = +b.getAttribute("data-split"), seg = cur().segments[i];
+      var parts = (seg.text.match(/[^.!?…]+[.!?…]+|[^.!?…]+$/g) || [])
+        .map(function(p){ return p.trim(); }).filter(Boolean);
+      if (parts.length < 2){ toast("Este trecho já é uma frase só — nada para dividir."); return; }
+      var replacement = parts.map(function(p){
+        return { speaker: seg.speaker, text: p, t: seg.t, marker: false };
+      });
+      cur().segments.splice.apply(cur().segments, [i,1].concat(replacement));
+      editingSeg = -1; markStale();
+      renderSegments(); renderSpeakerTools(); renderStats(); renderLibrary();
+      toast("Trecho dividido em " + parts.length + " frases. Agora troque o falante de cada uma.");
+    });
+  });
   Array.prototype.forEach.call(box.querySelectorAll("[data-edit]"), function(b){
     b.addEventListener("click", function(){ editingSeg = +b.getAttribute("data-edit"); renderSegments();
       var ta = $("segEdit"); if(ta){ ta.focus(); ta.setSelectionRange(ta.value.length, ta.value.length); } });
@@ -615,25 +708,186 @@ function renderSegments(){
   Array.prototype.forEach.call(box.querySelectorAll("[data-del]"), function(b){
     b.addEventListener("click", function(){
       cur().segments.splice(+b.getAttribute("data-del"),1);
-      editingSeg = -1; renderSegments(); renderStats(); renderLibrary();
+      editingSeg = -1; markStale();
+      renderSegments(); renderSpeakerTools(); renderStats(); renderLibrary(); renderRecover();
     });
   });
   Array.prototype.forEach.call(box.querySelectorAll("[data-save]"), function(b){
     b.addEventListener("click", function(){
       var i = +b.getAttribute("data-save");
       cur().segments[i].text = $("segEdit").value.trim();
-      editingSeg = -1; renderSegments(); renderStats(); renderLibrary();
+      editingSeg = -1; markStale(); renderSegments(); renderStats(); renderLibrary();
     });
   });
   Array.prototype.forEach.call(box.querySelectorAll("[data-cancel]"), function(b){
     b.addEventListener("click", function(){ editingSeg = -1; renderSegments(); });
   });
+  renderSpeakerTools();
 }
 function addSegment(speaker, text, t, marker){
   text = (text||"").trim();
   if(!text) return;
-  cur().segments.push({ speaker: speaker||"Eu", text: text, t: (t==null?null:t), marker: !!marker });
+  cur().segments.push({ speaker: speaker||"Falante 1", text: text, t: (t==null?null:t), marker: !!marker });
+  markStale();
   renderSegments(); renderStats(); renderLibrary();
+}
+
+/* ---------- identificar falantes depois da gravação ---------- */
+function renderSpeakerTools(){
+  var box = $("speakerTools");
+  if (!box) return;
+  var m = cur(), counts = {}, order = [];
+  m.segments.forEach(function(s){
+    if (!(s.speaker in counts)){ counts[s.speaker] = 0; order.push(s.speaker); }
+    counts[s.speaker]++;
+  });
+  if (!order.length){ box.innerHTML = ""; return; }
+  var typed = {};
+  Array.prototype.forEach.call(box.querySelectorAll("[data-rename-input]"), function(inp){
+    typed[inp.getAttribute("data-rename-input")] = inp.value;
+  });
+  box.innerHTML = '<div class="speaker-tools">' +
+    '<h3>Identificar falantes</h3>' +
+    '<p class="hint">Não precisava trocar em tempo real. Troque o nome em cada trecho abaixo, ' +
+    'divida um trecho em frases com a tesoura, ou renomeie um falante em todos os trechos de uma vez:</p>' +
+    order.map(function(name){
+      return '<div class="rename-row">' +
+        '<span class="from">'+esc(name)+' <span class="n">×'+counts[name]+'</span></span>' +
+        '<input type="text" data-rename-input="'+esc(name)+'" placeholder="Novo nome (ex.: Renan)" ' +
+          'value="'+esc(typed[name]||"")+'" autocomplete="off" aria-label="Novo nome para '+esc(name)+'">' +
+        '<button class="btn small" type="button" data-rename="'+esc(name)+'">Renomear todos</button>' +
+      '</div>';
+    }).join("") + '</div>';
+  Array.prototype.forEach.call(box.querySelectorAll("[data-rename]"), function(b){
+    b.addEventListener("click", function(){
+      var oldName = b.getAttribute("data-rename");
+      var inp = box.querySelector('[data-rename-input="'+CSS.escape(oldName)+'"]');
+      var newName = inp ? inp.value.trim() : "";
+      if (!newName){ toast("Digite o novo nome para " + oldName + "."); if (inp) inp.focus(); return; }
+      if (newName === oldName) return;
+      var changed = 0;
+      cur().segments.forEach(function(s){
+        if (s.speaker === oldName){ s.speaker = newName; changed++; }
+      });
+      var pi = cur().participants.indexOf(oldName);
+      if (pi >= 0) cur().participants[pi] = newName;
+      else if (["Eu","Outro","Nota"].indexOf(newName) < 0 && cur().participants.indexOf(newName) < 0)
+        cur().participants.push(newName);
+      if (currentSpeaker === oldName) currentSpeaker = newName;
+      markStale();
+      renderHeader(); renderSegments(); renderStats(); renderLibrary();
+      toast(changed + (changed===1?" trecho renomeado":" trechos renomeados") + " para " + newName + ".");
+    });
+  });
+}
+
+/* ---------- recuperar transcrição do áudio já gravado ---------- */
+var playback = { active:false, segAtStart:0 };
+function renderRecover(){
+  var box = $("recoverBox");
+  if (!box) return;
+  var m = cur();
+  if (!m.audioUrl){ box.innerHTML = ""; return; }
+  var prevText = "";
+  var prevTa = $("recoverText");
+  if (prevTa) prevText = prevTa.value;
+  var empty = m.segments.length === 0;
+  box.innerHTML = '<div class="recover">' +
+    '<h3>' + (empty ? "Áudio salvo, mas sem transcrição — dá para recuperar" : "Transcrever o áudio gravado") + '</h3>' +
+    (empty
+      ? '<p>A gravação guardou o áudio, mas o reconhecimento de voz não capturou falas desta vez. ' +
+        'O áudio não se perdeu: escolha um caminho abaixo e depois gere o resumo normalmente.</p>'
+      : '<p>Use para transcrever de novo ou complementar o que faltou.</p>') +
+    '<div class="path"><b class="t">1 · Ouvir e digitar (mais confiável)</b>' +
+      '<p>Toque o áudio no player acima (dá para reduzir a velocidade), digite ou cole o que foi falado ' +
+      'e use “Inserir tempo” para marcar o momento. Linhas como <span style="font-family:\'IBM Plex Mono\',monospace">[00:12] Fran: texto</span> já entram com falante identificado.</p>' +
+      '<textarea id="recoverText" placeholder="Digite aqui o que foi falado no áudio…"></textarea>' +
+      '<div class="row-btns">' +
+        '<button class="btn small" type="button" id="btnInsertTime">Inserir tempo atual do áudio</button>' +
+        '<button class="btn small primary" type="button" id="btnRecoverAdd">Transformar em falas e gerar resumo</button>' +
+      '</div></div>' +
+    '<div class="path"><b class="t">2 · Transcrever reproduzindo o áudio (experimental)</b>' +
+      '<p>O app toca o áudio do início e o reconhecimento de voz escuta pelo microfone. Funciona melhor ' +
+      'com o volume alto, ambiente silencioso — ou tocando o áudio em outro aparelho/caixa perto do celular. ' +
+      'Se não captar nada, volte ao caminho 1.</p>' +
+      '<div class="row-btns">' +
+        '<button class="btn small gold" type="button" id="btnPlaybackTranscribe">' +
+          (playback.active ? "Parar transcrição do áudio" : "Transcrever reproduzindo o áudio") + '</button>' +
+      '</div>' +
+      '<div class="playback-status" id="playbackStatus"></div>' +
+    '</div></div>';
+  var ta = $("recoverText");
+  if (ta && prevText) ta.value = prevText;
+  $("btnInsertTime").addEventListener("click", function(){
+    var p = $("audioPlayer"), t = p ? p.currentTime : 0;
+    var stamp = "[" + fmtTime(t) + "] ";
+    var start = ta.selectionStart || ta.value.length;
+    ta.value = ta.value.slice(0,start) + stamp + ta.value.slice(ta.selectionEnd || start);
+    ta.focus();
+    ta.setSelectionRange(start + stamp.length, start + stamp.length);
+  });
+  $("btnRecoverAdd").addEventListener("click", function(){
+    var n = parseTranscript(ta.value);
+    if (!n){ toast("Digite ou cole algum texto antes de transformar em falas."); ta.focus(); return; }
+    ta.value = "";
+    renderRecover();
+    if (generateSummary(true))
+      toast(n + (n===1?" fala adicionada":" falas adicionadas") + " e resumo gerado. Confira os falantes e veja a aba Resumo.");
+    else
+      toast(n + (n===1?" fala adicionada":" falas adicionadas") + " à transcrição.");
+  });
+  $("btnPlaybackTranscribe").addEventListener("click", function(){
+    if (playback.active) stopPlaybackTranscription(true);
+    else startPlaybackTranscription();
+  });
+}
+function setPlaybackStatus(msg){
+  var el = $("playbackStatus");
+  if (el) el.textContent = msg;
+}
+function startPlaybackTranscription(){
+  if (!SR){
+    setPlaybackStatus("Este navegador não tem reconhecimento de voz. Use o caminho 1 (ouvir e digitar) ou abra no Chrome/Edge.");
+    toast("Reconhecimento de voz indisponível neste navegador.");
+    return;
+  }
+  if (rec.state !== "idle"){ toast("Encerre a gravação antes de transcrever o áudio."); return; }
+  var p = $("audioPlayer");
+  if (!p){ toast("Nenhum áudio nesta reunião para transcrever."); return; }
+  playback.active = true;
+  playback.segAtStart = cur().segments.length;
+  recog.captured = 0; recog.fatal = false; recog.lastError = ""; recog.errors = 0;
+  recog.startedAt = Date.now(); recog.lastResultAt = 0; recog.warnedSilent = false;
+  p.currentTime = 0;
+  startRecognition("playback");
+  var playPromise = p.play();
+  if (playPromise && playPromise.catch) playPromise.catch(function(){
+    setPlaybackStatus("O navegador bloqueou a reprodução automática. Toque o play no player acima.");
+  });
+  p.onended = function(){ if (playback.active) stopPlaybackTranscription(false); };
+  renderRecover();
+  setPlaybackStatus("Transcrevendo enquanto o áudio toca… deixe o volume alto e o ambiente silencioso.");
+  updateDiag();
+}
+function stopPlaybackTranscription(manual){
+  if (!playback.active) return;
+  playback.active = false;
+  stopRecognition();
+  var p = $("audioPlayer");
+  if (p){ p.pause(); p.onended = null; }
+  var added = cur().segments.length - playback.segAtStart;
+  renderRecover();
+  if (added > 0){
+    setPlaybackStatus("Pronto: " + added + (added===1?" trecho transcrito":" trechos transcritos") +
+      ". Confira os falantes acima e gere o resumo na aba Resumo.");
+    toast(added + (added===1?" trecho transcrito":" trechos transcritos") + " do áudio.");
+  } else {
+    setPlaybackStatus("Nenhuma fala foi captada reproduzindo o áudio" +
+      (recog.lastError ? " (erro: " + recog.lastError + ")" : "") +
+      ". Tente volume mais alto, ambiente silencioso, tocar em outro aparelho — ou use o caminho 1, ouvir e digitar.");
+    toast("Não captou falas do áudio. Veja as opções na recuperação.");
+  }
+  updateDiag();
 }
 
 /* ================= render: tasks ================= */
@@ -781,7 +1035,19 @@ function analyze(m){
 function renderSummary(){
   var m = cur(), box = $("summaryBox"), s = m.summary;
   if (!s){
-    box.innerHTML = '<div class="empty">Nenhum resumo ainda.<br>Com a transcrição pronta, toque em “Gerar resumo e tarefas”.</div>';
+    if (!m.segments.length && m.audioUrl){
+      box.innerHTML = '<div class="empty">Ainda não há transcrição para resumir — mas o áudio desta reunião está salvo.<br>' +
+        'Na aba <b>Transcrição</b>, use a recuperação: ouça e digite, cole um texto pronto ou tente transcrever reproduzindo o áudio. ' +
+        'Depois volte aqui e gere o resumo.<br><br>' +
+        '<button class="btn small gold" type="button" data-goto="transcript">Ir para a recuperação da transcrição</button></div>';
+    } else if (!m.segments.length){
+      box.innerHTML = '<div class="empty">Nenhum resumo ainda.<br>Grave uma reunião ou cole uma transcrição na aba Transcrição, depois toque em “Gerar resumo e tarefas”.</div>';
+    } else {
+      box.innerHTML = '<div class="empty">Nenhum resumo ainda.<br>Com a transcrição pronta, toque em “Gerar resumo e tarefas”.</div>';
+    }
+    Array.prototype.forEach.call(box.querySelectorAll("[data-goto]"), function(b){
+      b.addEventListener("click", function(){ switchTab(b.getAttribute("data-goto")); });
+    });
     return;
   }
   function list(items){
@@ -798,6 +1064,8 @@ function renderSummary(){
   }).join("");
 
   box.innerHTML =
+    (m.summaryStale ? '<div class="stale-note">A transcrição ou os falantes mudaram depois que este resumo foi gerado. ' +
+      'Toque em “Gerar resumo e tarefas” para atualizar.</div>' : '') +
     '<div class="sum-block"><h3>Pontos principais</h3>'+list(s.highlights)+'</div>' +
     '<div class="sum-block"><h3>Decisões</h3>'+list(s.decisions)+'</div>' +
     '<div class="sum-block"><h3>Pontos em aberto</h3>'+list(s.open)+'</div>' +
@@ -810,10 +1078,14 @@ function generateSummary(silent){
   var m = cur();
   var result = analyze(m);
   if (!result){
-    if (!silent) toast("Adicione ou grave alguma fala antes de gerar o resumo.");
+    renderSummary();
+    if (!silent) toast(m.audioUrl
+      ? "Ainda não há transcrição — o áudio está salvo. Recupere o texto na aba Transcrição e gere o resumo de novo."
+      : "Ainda não há transcrição. Grave ou cole o texto na aba Transcrição.");
     return false;
   }
   m.summary = result;
+  m.summaryStale = false;
   var existing = {};
   m.tasks.forEach(function(t){ existing[t.text.toLowerCase()] = 1; });
   var added = 0;
@@ -860,10 +1132,29 @@ function ataText(m){
 var SR = window.SpeechRecognition || window.webkitSpeechRecognition || null;
 var rec = {
   state: "idle",            /* idle | recording | paused */
-  stream: null, recorder: null, chunks: [], recognition: null,
+  stream: null, recorder: null, chunks: [],
   startedAt: 0, accumulated: 0, timerId: null,
-  audioCtx: null, analyser: null, rafId: null, stopping: false
+  audioCtx: null, analyser: null, rafId: null, stopping: false,
+  segAtStart: 0
 };
+/* estado do reconhecimento de voz (transcrição ao vivo e do áudio reproduzido) */
+var recog = {
+  instance: null, want: false, mode: null,   /* mode: live | playback */
+  captured: 0, restarts: 0, errors: 0,
+  lastError: "", lastErrorMsg: "", fatal: false,
+  lastResultAt: 0, startedAt: 0, restartTimer: null, warnedSilent: false
+};
+var SR_ERRORS = {
+  "not-allowed": "permissão de microfone negada para a transcrição",
+  "service-not-allowed": "serviço de transcrição bloqueado neste navegador ou contexto",
+  "audio-capture": "o reconhecimento não conseguiu capturar o microfone (em alguns celulares ele disputa o microfone com a gravação de áudio)",
+  "network": "falha de rede no serviço de transcrição (ele precisa de internet)",
+  "no-speech": "nenhuma fala detectada no trecho",
+  "aborted": "transcrição interrompida pelo navegador",
+  "language-not-supported": "idioma não suportado pelo serviço de transcrição",
+  "bad-grammar": "erro interno do reconhecimento de voz"
+};
+var SR_FATAL = { "not-allowed":1, "service-not-allowed":1, "language-not-supported":1 };
 function elapsed(){
   return rec.accumulated + (rec.state==="recording" ? (Date.now()-rec.startedAt)/1000 : 0);
 }
@@ -878,7 +1169,79 @@ function setRecUI(){
   $("btnRec").disabled = recording;
 }
 function setStatus(html){ $("recStatus").innerHTML = html; }
-function tickTimer(){ $("timer").textContent = fmtTime(elapsed()); }
+function tickTimer(){
+  $("timer").textContent = fmtTime(elapsed());
+  /* vigia: gravando há um tempo e nenhuma fala reconhecida -> avisa na tela */
+  if (rec.state === "recording" && SR && !recog.fatal){
+    var silentFor = (Date.now() - Math.max(recog.startedAt, recog.lastResultAt)) / 1000;
+    if (silentFor > 15 && !recog.warnedSilent){
+      recog.warnedSilent = true;
+      updateDiag();
+      toast("A transcrição ao vivo ainda não capturou nenhuma fala. O áudio continua gravando — veja o diagnóstico abaixo do gravador.");
+    }
+  }
+}
+function setInterim(text){
+  var box = $("interim");
+  box.textContent = text;
+  box.classList.toggle("show", !!text);
+  var cap = $("liveCaption");
+  if (text){
+    cap.innerHTML = '<span class="who">' + esc(currentSpeaker) + ':</span> ' + esc(text);
+    cap.classList.add("show");
+  } else {
+    cap.textContent = "";
+    cap.classList.remove("show");
+  }
+}
+/* diagnóstico visível do reconhecimento de voz — nunca falhar em silêncio */
+function updateDiag(){
+  var box = $("diagBox");
+  if (!box) return;
+  var level = "", html = "";
+  if (!SR){
+    level = "error";
+    html = "<b>Transcrição ao vivo indisponível neste navegador.</b> " +
+      "O reconhecimento de voz funciona no Chrome/Edge (celular e computador). " +
+      "O áudio grava normalmente aqui; depois, recupere o texto na aba Transcrição (ouvir e digitar, ou colar pronto).";
+  } else if (!window.isSecureContext){
+    level = "error";
+    html = "<b>Transcrição ao vivo bloqueada:</b> a página não está em contexto seguro (HTTPS), " +
+      "e o navegador não libera microfone/reconhecimento assim. Abra o app pelo link HTTPS instalado.";
+  } else if (recog.fatal){
+    level = "error";
+    html = "<b>Transcrição ao vivo parou:</b> " + esc(recog.lastErrorMsg) +
+      ' <span class="mono">(' + esc(recog.lastError) + ')</span>. ' +
+      (rec.state !== "idle"
+        ? "O <b>áudio continua gravando</b> normalmente. Ao encerrar, recupere o texto na aba Transcrição."
+        : "Confira a permissão de microfone do navegador/app e tente gravar de novo — ou recupere o texto do áudio na aba Transcrição.");
+  } else if (rec.state === "recording" || playback.active){
+    var silentFor = (Date.now() - Math.max(recog.startedAt, recog.lastResultAt)) / 1000;
+    if (recog.captured === 0 && silentFor > 15){
+      level = "warn";
+      html = "<b>Nenhuma fala reconhecida ainda</b> (" + Math.round(silentFor) + "s). " +
+        "Confira: internet ativa (a transcrição do Chrome usa a rede), permissão de microfone e fale perto do aparelho. " +
+        "Em alguns celulares o reconhecimento disputa o microfone com a gravação de áudio. " +
+        "Não se preocupe: o <b>áudio está sendo salvo</b> e dá para recuperar o texto depois, na aba Transcrição." +
+        (recog.lastError ? ' <span class="mono">último erro: ' + esc(recog.lastError) + " — " + esc(recog.lastErrorMsg) + "</span>" : "");
+    } else {
+      html = "<b>Transcrição ao vivo ativa</b> · " + recog.captured +
+        (recog.captured === 1 ? " trecho reconhecido" : " trechos reconhecidos") +
+        (recog.restarts ? " · reinícios automáticos: " + recog.restarts : "") +
+        (recog.lastError && recog.errors
+          ? ' · <span class="mono">último erro: ' + esc(recog.lastError) + " (tentando de novo sozinho)</span>" : "");
+    }
+  } else if (rec.state === "paused"){
+    html = "<b>Gravação pausada.</b> A transcrição volta junto ao retomar. Trechos reconhecidos até aqui: " + recog.captured + ".";
+  } else {
+    html = "<b>Transcrição ao vivo disponível</b> neste navegador (" + esc($("mLang").value) + "). " +
+      "Ela usa o serviço de voz do navegador e precisa de internet; o áudio é gravado em paralelo como garantia." +
+      (recog.lastError
+        ? ' <span class="mono">na última gravação: ' + esc(recog.lastError) + " — " + esc(recog.lastErrorMsg) + "</span>" : "");
+  }
+  box.className = "diag" + (level ? " " + level : "");
+  box.innerHTML = html;
+}
 
 function drawLevel(){
   var canvas = $("level"), ctx = canvas.getContext("2d");
@@ -902,58 +1265,117 @@ function drawLevel(){
   if (rec.state!=="idle") rec.rafId = requestAnimationFrame(drawLevel);
 }
 
-function startRecognition(){
-  if (!SR) return;
-  try{
-    var r = new SR();
-    r.lang = $("mLang").value;
-    r.continuous = true;
-    r.interimResults = true;
-    r.onresult = function(ev){
-      var interim = "";
-      for (var i=ev.resultIndex;i<ev.results.length;i++){
-        var res = ev.results[i];
-        if (res.isFinal){
-          var text = res[0].transcript.trim();
-          if (text) addSegment(currentSpeaker, text.charAt(0).toUpperCase()+text.slice(1), elapsed());
-        } else interim += res[0].transcript;
-      }
-      var box = $("interim");
-      box.textContent = interim ? currentSpeaker + ": " + interim : "";
-      box.classList.toggle("show", !!interim);
-    };
-    r.onerror = function(ev){
-      if (ev.error === "not-allowed" || ev.error === "service-not-allowed"){
-        setStatus("O navegador bloqueou a transcrição automática. O áudio continua gravando; anote manualmente ou cole a transcrição depois.");
-      }
-    };
-    r.onend = function(){
-      if (rec.state==="recording" && !rec.stopping){
-        setTimeout(function(){ if (rec.state==="recording" && !rec.stopping) startRecognition(); }, 350);
-      }
-    };
-    rec.recognition = r;
-    r.start();
-  }catch(e){ /* transcrição indisponível; gravação de áudio segue */ }
+function recogShouldRun(){
+  if (!recog.want || recog.fatal) return false;
+  if (recog.mode === "live") return rec.state === "recording" && !rec.stopping;
+  if (recog.mode === "playback") return playback.active;
+  return false;
+}
+function scheduleRecogRestart(){
+  if (!recogShouldRun() || recog.restartTimer) return;
+  var delay = recog.lastError === "network"
+    ? Math.min(1200 * Math.max(1, recog.errors), 6000)   /* rede: espera mais a cada falha */
+    : 300;                                               /* no-speech/aborted: volta rápido */
+  recog.restartTimer = setTimeout(function(){
+    recog.restartTimer = null;
+    if (recogShouldRun()){ recog.restarts++; startRecognition(recog.mode); }
+  }, delay);
+}
+function startRecognition(mode){
+  if (!SR){ updateDiag(); return; }
+  recog.mode = mode || recog.mode || "live";
+  recog.want = true;
+  if (recog.instance) return;               /* já existe uma sessão ativa */
+  var r;
+  try{ r = new SR(); }
+  catch(e){
+    recog.lastError = "start-failed";
+    recog.lastErrorMsg = "não consegui iniciar o reconhecimento de voz";
+    recog.fatal = true; updateDiag(); return;
+  }
+  r.lang = $("mLang").value;
+  r.continuous = true;
+  r.interimResults = true;
+  r.maxAlternatives = 1;
+  r.onresult = function(ev){
+    recog.lastResultAt = Date.now();
+    recog.errors = 0;
+    recog.warnedSilent = false;
+    var interim = "";
+    for (var i=ev.resultIndex;i<ev.results.length;i++){
+      var res = ev.results[i];
+      if (res.isFinal){
+        var text = res[0].transcript.trim();
+        if (text){
+          var t = recog.mode === "playback"
+            ? (($("audioPlayer") && $("audioPlayer").currentTime) || 0)
+            : elapsed();
+          recog.captured++;
+          addSegment(currentSpeaker, text.charAt(0).toUpperCase()+text.slice(1), t);
+        }
+      } else interim += res[0].transcript;
+    }
+    setInterim(interim.trim());
+    updateDiag();
+  };
+  r.onerror = function(ev){
+    var code = ev.error || "unknown";
+    recog.lastError = code;
+    recog.lastErrorMsg = SR_ERRORS[code] || ("erro do reconhecimento de voz: " + code);
+    recog.errors++;
+    if (SR_FATAL[code] || (code === "audio-capture" && recog.errors >= 3)){
+      recog.fatal = true;
+      if (recog.mode === "playback")
+        setPlaybackStatus("Transcrição do áudio interrompida: " + recog.lastErrorMsg + " (" + code + ").");
+    }
+    /* no-speech / network / aborted: não para — o onend reinicia sozinho */
+    updateDiag();
+  };
+  r.onend = function(){
+    if (recog.instance === r) recog.instance = null;
+    setInterim("");
+    if (recogShouldRun()) scheduleRecogRestart();
+    updateDiag();
+  };
+  recog.instance = r;
+  if (!recog.startedAt) recog.startedAt = Date.now();
+  try{ r.start(); }
+  catch(e){
+    /* start() com sessão anterior ainda encerrando: tenta de novo em seguida */
+    recog.instance = null;
+    recog.lastError = "aborted";
+    recog.lastErrorMsg = SR_ERRORS["aborted"];
+    scheduleRecogRestart();
+  }
+  updateDiag();
 }
 function stopRecognition(){
-  if (rec.recognition){
-    try{ rec.recognition.onend = null; rec.recognition.stop(); }catch(e){}
-    rec.recognition = null;
+  recog.want = false;
+  if (recog.restartTimer){ clearTimeout(recog.restartTimer); recog.restartTimer = null; }
+  if (recog.instance){
+    var r = recog.instance;
+    recog.instance = null;
+    try{ r.onend = null; r.onerror = null; r.stop(); }catch(e){}
   }
-  $("interim").classList.remove("show");
-  $("interim").textContent = "";
+  setInterim("");
 }
 
 function startRecording(){
+  if (playback.active){ toast("Pare a transcrição do áudio antes de gravar."); return; }
   if (!navigator.mediaDevices || !navigator.mediaDevices.getUserMedia){
-    toast("Este navegador não permite acessar o microfone aqui. Cole a transcrição ou importe o áudio.");
+    setStatus("Este navegador não permite acessar o microfone aqui. Cole a transcrição ou importe o áudio.");
+    toast("Microfone indisponível neste navegador.");
+    updateDiag();
     return;
   }
   navigator.mediaDevices.getUserMedia({ audio: true }).then(function(stream){
     rec.stream = stream; rec.chunks = []; rec.stopping = false;
     rec.accumulated = cur().durationSec || 0;
     rec.startedAt = Date.now(); rec.state = "recording";
+    rec.segAtStart = cur().segments.length;
+    recog.captured = 0; recog.restarts = 0; recog.errors = 0;
+    recog.lastError = ""; recog.lastErrorMsg = ""; recog.fatal = false;
+    recog.lastResultAt = 0; recog.startedAt = Date.now(); recog.warnedSilent = false;
 
     if (window.MediaRecorder){
       var mime = "";
@@ -973,15 +1395,20 @@ function startRecording(){
       src.connect(rec.analyser);
     }catch(e){ rec.analyser = null; }
 
-    startRecognition();
+    startRecognition("live");
     rec.timerId = setInterval(tickTimer, 250); tickTimer();
     setRecUI(); drawLevel();
-    setStatus('<span class="dot"></span>Gravando e transcrevendo ao vivo. Toque no nome de quem está falando para identificar as falas.' +
-      (SR ? '' : ' <b>Este navegador não transcreve automaticamente</b> — o áudio grava normalmente e você pode colar a transcrição depois.'));
+    setStatus('<span class="dot"></span>Gravando. Não precisa trocar quem está falando em tempo real — ' +
+      'identifique os falantes depois, na aba Transcrição.' +
+      (SR ? '' : ' <b>Este navegador não transcreve automaticamente</b> — o áudio grava normalmente e você recupera o texto depois.'));
+    updateDiag();
     toast("Gravação iniciada.");
-  }).catch(function(){
-    setStatus("Não consegui acessar o microfone. Verifique a permissão do navegador e tente de novo — ou cole a transcrição / importe um áudio.");
+  }).catch(function(err){
+    var name = err && err.name ? err.name : "";
+    setStatus("Não consegui acessar o microfone" + (name ? " (" + esc(name) + ")" : "") +
+      ". Verifique a permissão de microfone do navegador/app e tente de novo — ou cole a transcrição / importe um áudio.");
     toast("Microfone não autorizado.");
+    updateDiag();
   });
 }
 function pauseRecording(){
@@ -993,10 +1420,11 @@ function pauseRecording(){
   } else if (rec.state === "paused"){
     rec.startedAt = Date.now(); rec.state = "recording";
     if (rec.recorder && rec.recorder.state==="paused") rec.recorder.resume();
-    startRecognition(); drawLevel();
-    setStatus('<span class="dot"></span>Gravando e transcrevendo ao vivo.');
+    recog.startedAt = Date.now(); recog.warnedSilent = false;
+    startRecognition("live"); drawLevel();
+    setStatus('<span class="dot"></span>Gravando. Identifique os falantes depois, na aba Transcrição.');
   }
-  tickTimer(); setRecUI();
+  tickTimer(); setRecUI(); updateDiag();
 }
 function stopRecording(){
   if (rec.state === "idle") return;
@@ -1024,10 +1452,21 @@ function finishRecording(){
   cancelAnimationFrame(rec.rafId);
   rec.state = "idle"; rec.stream = null; rec.recorder = null; rec.analyser = null; rec.chunks = [];
   $("timer").textContent = fmtTime(m.durationSec||0);
-  setRecUI(); drawLevel(); renderAudio(); renderStats(); renderLibrary();
-  setStatus("Gravação encerrada. Gere o resumo na aba Resumo ou baixe a ata e o áudio abaixo.");
-  if (generateSummary(true)) toast("Gravação encerrada — resumo e tarefas gerados.");
-  else toast("Gravação encerrada.");
+  setRecUI(); drawLevel(); renderAudio(); renderStats(); renderLibrary(); renderSegments();
+  var capturedNow = m.segments.length - rec.segAtStart;
+  if (capturedNow <= 0 && (m.durationSec||0) >= 5){
+    /* áudio salvo, transcrição vazia: explica e leva à recuperação */
+    setStatus("Gravação encerrada e <b>áudio salvo</b>, mas a transcrição ao vivo não capturou falas" +
+      (recog.lastError ? " (erro: " + esc(recog.lastError) + " — " + esc(recog.lastErrorMsg) + ")" : "") +
+      ". Recupere o texto na aba Transcrição, logo abaixo.");
+    switchTab("transcript");
+    toast("Áudio salvo, sem transcrição. Veja como recuperar o texto abaixo.");
+  } else {
+    setStatus("Gravação encerrada. Confira os falantes na aba Transcrição e gere o resumo na aba Resumo.");
+    if (generateSummary(true)) toast("Gravação encerrada — resumo e tarefas gerados.");
+    else toast("Gravação encerrada.");
+  }
+  updateDiag();
 }
 
 /* ================= import transcript text ================= */
@@ -1048,14 +1487,15 @@ function parseTranscript(text){
       speaker = mWho[1].trim();
       body = mWho[2];
       var m = cur();
-      if (speaker!=="Eu" && speaker!=="Outro" && m.participants.indexOf(speaker)<0){
+      if (["Eu","Outro","Nota","Falante 1"].indexOf(speaker)<0 && m.participants.indexOf(speaker)<0){
         m.participants.push(speaker);
       }
     }
     if (body.trim()){ cur().segments.push({speaker:speaker, text:body.trim(), t:t, marker:false}); added++; }
   });
   if (added){
-    renderSegments(); renderStats(); renderLibrary(); renderHeader();
+    markStale();
+    renderSegments(); renderStats(); renderLibrary(); renderHeader(); renderRecover();
   }
   return added;
 }
@@ -1135,14 +1575,18 @@ $("quickNoteForm").addEventListener("submit", function(ev){
   $("quickNote").value = "";
 });
 
-Array.prototype.forEach.call(document.querySelectorAll(".tab"), function(tab){
-  tab.addEventListener("click", function(){
-    Array.prototype.forEach.call(document.querySelectorAll(".tab"), function(t){ t.classList.remove("on"); });
-    Array.prototype.forEach.call(document.querySelectorAll(".view"), function(v){ v.classList.remove("on"); });
-    tab.classList.add("on");
-    $("view-"+tab.getAttribute("data-view")).classList.add("on");
+function switchTab(view){
+  Array.prototype.forEach.call(document.querySelectorAll(".tab"), function(t){
+    t.classList.toggle("on", t.getAttribute("data-view") === view);
   });
+  Array.prototype.forEach.call(document.querySelectorAll(".view"), function(v){
+    v.classList.toggle("on", v.id === "view-" + view);
+  });
+}
+Array.prototype.forEach.call(document.querySelectorAll(".tab"), function(tab){
+  tab.addEventListener("click", function(){ switchTab(tab.getAttribute("data-view")); });
 });
+$("mLang").addEventListener("change", updateDiag);
 
 $("addSegForm").addEventListener("submit", function(ev){
   ev.preventDefault();
@@ -1174,8 +1618,9 @@ $("fileAudio").addEventListener("change", function(){
   m.audioUrl = URL.createObjectURL(f);
   m.audioName = f.name;
   m.audioBlob = null;
-  renderAudio();
-  toast("Áudio importado. Ouça e anote, ou cole a transcrição na aba Transcrição.");
+  renderAudio(); renderSegments();
+  switchTab("transcript");
+  toast("Áudio importado. Recupere a transcrição abaixo: ouça e digite, cole o texto ou tente transcrever reproduzindo.");
 });
 
 $("btnSummary").addEventListener("click", function(){ generateSummary(false); });
@@ -1225,6 +1670,7 @@ $("btnBackup").addEventListener("click", function(){
   var data = meetings.map(function(m){
     return { id:m.id, title:m.title, participants:m.participants, date:m.date,
              durationSec:m.durationSec, segments:m.segments, summary:m.summary,
+             summaryStale: !!m.summaryStale,
              tasks:m.tasks, createdAt:m.createdAt };
   });
   download("backup-reunioes-" + new Date().toISOString().slice(0,10) + ".json",
@@ -1243,7 +1689,7 @@ $("fileBackup").addEventListener("change", function(){
     meetings = list.map(function(m){
       return { id:m.id||uid(), title:m.title||"", participants:m.participants||[],
                date:m.date||"", durationSec:m.durationSec||0, segments:m.segments||[],
-               summary:m.summary||null, tasks:m.tasks||[],
+               summary:m.summary||null, summaryStale: !!m.summaryStale, tasks:m.tasks||[],
                audioUrl:null, audioName:"", audioBlob:null, createdAt:m.createdAt||Date.now() };
     });
     currentId = meetings[0].id;
@@ -1254,13 +1700,14 @@ $("fileBackup").addEventListener("change", function(){
 
 $("speechNote").textContent = SR
   ? "Transcrição automática pelo serviço de voz do navegador — em reunião sigilosa, avalie antes de gravar."
-  : "Este navegador não oferece transcrição automática; grave o áudio e cole a transcrição, ou use Chrome/Edge.";
+  : "Este navegador não oferece transcrição automática; grave o áudio e recupere o texto depois, ou use Chrome/Edge.";
 
 /* ================= init ================= */
 newMeeting();
 renderAll();
 setRecUI();
 drawLevel();
+updateDiag();
 })();
 </script>
 <script>if('serviceWorker' in navigator){navigator.serviceWorker.register('sw.js').catch(()=>{})}</script></body>
