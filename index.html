@@ -332,6 +332,13 @@ details.paste textarea{width:100%;margin-top:12px;background:var(--bg2);border:1
 .ai-ok.show{display:block}
 .key-status{font-size:.85rem;color:var(--muted);margin-top:7px}
 .key-status .ok{color:var(--green);font-weight:600}
+.progress .keep-open{margin-top:8px;font-size:.88rem;color:var(--gold);font-weight:600}
+.alert-box{margin-top:16px;border:1px solid var(--line);border-radius:12px;padding:14px 16px;background:var(--panel);display:flex;gap:14px;flex-wrap:wrap;align-items:center;justify-content:space-between}
+.alert-box .txt{flex:1 1 260px;min-width:0}
+.alert-box p{margin:4px 0 0;color:var(--muted);font-size:.9rem}
+.alert-box p b{color:var(--ink)}
+.notify-status{margin-top:7px;font-size:.88rem;color:var(--muted)}
+.notify-status .ok{color:var(--green);font-weight:600}
 footer{margin-top:26px;color:var(--faint);font-size:.8rem;font-family:"IBM Plex Mono",monospace;display:flex;gap:14px;flex-wrap:wrap}
 input[type=file]{display:none}
 @media print{
@@ -479,9 +486,18 @@ input[type=file]{display:none}
         <div class="progress" id="aiProgress" aria-live="polite">
           <div class="track"><div class="fill" id="aiProgressFill"></div></div>
           <div class="lbl" id="aiProgressLbl"></div>
+          <div class="keep-open">Mantenha o app aberto até terminar — sair pode interromper o processo. A tela fica acesa durante o processo.</div>
         </div>
         <div class="ai-error" id="aiError" role="alert"></div>
         <div class="ai-ok" id="aiOk" role="status"></div>
+        <div class="alert-box">
+          <div class="txt">
+            <b>Aviso ao concluir e tela acesa</b>
+            <p>Durante a gravação, a transcrição e a geração do resumo, a tela fica acesa (quando o navegador permite) — mesmo assim, <b>mantenha o app aberto</b> até terminar, porque sair pode interromper o processo. Ao concluir a transcrição ou o resumo, o aparelho vibra e toca um bipe curto.</p>
+            <div class="notify-status" id="notifyStatus" role="status"></div>
+          </div>
+          <button class="btn small" id="btnNotify" type="button">Ativar notificações</button>
+        </div>
       </section>
         </section>
 
@@ -529,6 +545,7 @@ input[type=file]{display:none}
           <div class="progress" id="sumProgress" aria-live="polite">
             <div class="track"><div class="fill" id="sumProgressFill"></div></div>
             <div class="lbl" id="sumProgressLbl"></div>
+          <div class="keep-open">Mantenha o app aberto até terminar — sair pode interromper o processo. A tela fica acesa durante o processo.</div>
           </div>
           <div class="ai-error" id="sumError" role="alert"></div>
           <div class="ai-ok" id="sumOk" role="status"></div>
@@ -587,7 +604,7 @@ input[type=file]{display:none}
   </div>
 
   <footer>
-    <span>Anotações de Reuniões · v1.7</span>
+    <span>Anotações de Reuniões · v1.8</span>
     <span id="speechNote"></span>
   </footer>
 </div>
@@ -683,6 +700,109 @@ function copyText(text, okMsg){
   if (navigator.clipboard && navigator.clipboard.writeText){
     navigator.clipboard.writeText(text).then(function(){ toast(okMsg); }, fallback);
   } else fallback();
+}
+
+/* ================= tela acesa + aviso ao concluir =================
+   Wake Lock durante gravação, transcrição e geração de resumo: liberado
+   ao terminar/cancelar e readquirido ao voltar para a aba (o navegador
+   solta o bloqueio ao esconder a página). Ao concluir a transcrição ou
+   o resumo: vibração + bipe curto + notificação, se já autorizada. */
+var wakeReasons = {}, wakeSentinel = null, wakePending = false;
+function wakeLockWanted(){
+  for (var k in wakeReasons) if (wakeReasons[k]) return true;
+  return false;
+}
+function acquireWakeLock(){
+  if (!wakeLockWanted() || wakeSentinel || wakePending) return;
+  if (!navigator.wakeLock || !navigator.wakeLock.request) return;
+  if (document.visibilityState && document.visibilityState !== "visible") return;
+  wakePending = true;
+  navigator.wakeLock.request("screen").then(function(sentinel){
+    wakePending = false;
+    if (!wakeLockWanted() || document.visibilityState !== "visible"){
+      try { sentinel.release(); } catch(e){}
+      return;
+    }
+    wakeSentinel = sentinel;
+    sentinel.addEventListener("release", function(){
+      if (wakeSentinel === sentinel) wakeSentinel = null;
+    });
+  }).catch(function(){ wakePending = false; });
+}
+function holdWakeLock(reason){ wakeReasons[reason] = true; acquireWakeLock(); }
+function releaseWakeLock(reason){
+  delete wakeReasons[reason];
+  if (!wakeLockWanted() && wakeSentinel){
+    var sentinel = wakeSentinel; wakeSentinel = null;
+    try { sentinel.release(); } catch(e){}
+  }
+}
+document.addEventListener("visibilitychange", function(){
+  if (document.visibilityState === "visible"){
+    acquireWakeLock();
+    renderNotifyStatus();
+  }
+});
+
+var alertAudioCtx = null;
+function primeAlertSound(){
+  /* criado/retomado no toque do usuário, para o bipe poder tocar ao concluir */
+  try{
+    var AC = window.AudioContext || window.webkitAudioContext;
+    if (!AC) return;
+    if (!alertAudioCtx) alertAudioCtx = new AC();
+    if (alertAudioCtx.state === "suspended") alertAudioCtx.resume();
+  }catch(e){}
+}
+function beepDone(){
+  primeAlertSound();
+  if (!alertAudioCtx) return;
+  try{
+    var ctx = alertAudioCtx, t0 = ctx.currentTime + 0.02;
+    [[880, 0], [1174.66, 0.18]].forEach(function(pair){
+      var osc = ctx.createOscillator(), gain = ctx.createGain();
+      osc.type = "sine"; osc.frequency.value = pair[0];
+      var start = t0 + pair[1];
+      gain.gain.setValueAtTime(0.0001, start);
+      gain.gain.exponentialRampToValueAtTime(0.22, start + 0.02);
+      gain.gain.exponentialRampToValueAtTime(0.0001, start + 0.16);
+      osc.connect(gain); gain.connect(ctx.destination);
+      osc.start(start); osc.stop(start + 0.18);
+    });
+  }catch(e){}
+}
+function notifyDone(title, body){
+  try{ if (navigator.vibrate) navigator.vibrate([180, 90, 180]); }catch(e){}
+  beepDone();
+  if (!("Notification" in window) || Notification.permission !== "granted") return;
+  try{
+    new Notification(title, { body: body, tag: "anotacoes-reunioes" });
+  }catch(e){
+    /* no Android/Chrome, notificar pode exigir o service worker do app */
+    if (navigator.serviceWorker && navigator.serviceWorker.getRegistration){
+      navigator.serviceWorker.getRegistration().then(function(reg){
+        if (reg && reg.showNotification)
+          reg.showNotification(title, { body: body, tag: "anotacoes-reunioes" });
+      }).catch(function(){});
+    }
+  }
+}
+function renderNotifyStatus(){
+  var btn = $("btnNotify"), status = $("notifyStatus");
+  if (!btn || !status) return;
+  if (!("Notification" in window)){
+    btn.disabled = true; btn.textContent = "Notificações indisponíveis";
+    status.textContent = "Este navegador não oferece notificações para esta página — o aviso ao concluir continua sendo vibração + bipe, com o app aberto.";
+  } else if (Notification.permission === "granted"){
+    btn.disabled = true; btn.textContent = "Notificações ativadas";
+    status.innerHTML = '<span class="ok">Ativadas.</span> Ao concluir a transcrição ou o resumo, você recebe notificação, vibração e bipe.';
+  } else if (Notification.permission === "denied"){
+    btn.disabled = true; btn.textContent = "Notificações bloqueadas";
+    status.textContent = "As notificações estão bloqueadas para este app nas configurações do navegador. O aviso ao concluir continua sendo vibração + bipe, com o app aberto.";
+  } else {
+    btn.disabled = false; btn.textContent = "Ativar notificações";
+    status.textContent = "Sem ativar, o aviso ao concluir é vibração + bipe. Ative para também receber uma notificação.";
+  }
 }
 
 /* ================= render: header / stats / speakers ================= */
@@ -1328,6 +1448,7 @@ function transcribeWithAI(){
     toast("Falta a chave de API da " + prov.label + ".");
     return;
   }
+  primeAlertSound();
   if (model.gemini){
     /* áudio longo: trechos com sobreposição evitam que o modelo pule o meio/fim */
     if ((m.durationSec || 0) > 480 && (window.AudioContext || window.webkitAudioContext))
@@ -1358,6 +1479,7 @@ function transcribeWithAI(){
       (m.participants.length ? " Participantes: " + m.participants.join(", ") + "." : ""));
   }
 
+  holdWakeLock("transcription");
   var xhr = new XMLHttpRequest();
   aiJob.xhr = xhr; aiJob.uploaded = false; aiJob.phase = null; aiJob.lastPct = null; aiJob.startedAt = Date.now();
   $("btnTranscribeAI").disabled = true;
@@ -1371,6 +1493,7 @@ function transcribeWithAI(){
 
   function finish(){
     clearInterval(aiJob.timer);
+    releaseWakeLock("transcription");
     aiJob.xhr = null;
     $("btnTranscribeAI").disabled = false;
     $("btnCancelAI").hidden = true;
@@ -1585,6 +1708,7 @@ function mergeChunkSegments(chunks, overlapSec){
   return accepted.sort(function(a, b){ return a.start - b.start; });
 }
 function transcribeWithGeminiChunked(m, prov, model, key){
+  holdWakeLock("transcription");
   var controller = (window.AbortController) ? new AbortController() : null;
   aiJob.abort = controller; aiJob.phase = "Preparando o áudio longo…"; aiJob.lastPct = null;
   aiJob.startedAt = Date.now();
@@ -1594,6 +1718,7 @@ function transcribeWithGeminiChunked(m, prov, model, key){
   setAIProgress(aiJob.phase, null);
   function finish(){
     clearInterval(aiJob.timer);
+    releaseWakeLock("transcription");
     aiJob.abort = null; aiJob.xhr = null; aiJob.phase = null; aiJob.lastPct = null;
     $("btnTranscribeAI").disabled = false;
     $("btnCancelAI").hidden = true;
@@ -1724,6 +1849,7 @@ function transcribeWithGeminiChunked(m, prov, model, key){
   });
 }
 function transcribeWithGemini(m, prov, model, key){
+  holdWakeLock("transcription");
   var mime = geminiMime(m);
   var controller = (window.AbortController) ? new AbortController() : null;
   aiJob.abort = controller; aiJob.phase = "Preparando o áudio…"; aiJob.lastPct = null;
@@ -1737,6 +1863,7 @@ function transcribeWithGemini(m, prov, model, key){
 
   function finish(){
     clearInterval(aiJob.timer);
+    releaseWakeLock("transcription");
     aiJob.abort = null; aiJob.xhr = null; aiJob.phase = null; aiJob.lastPct = null;
     $("btnTranscribeAI").disabled = false;
     $("btnCancelAI").hidden = true;
@@ -2130,6 +2257,9 @@ function applyAITranscription(data, prov, model, secs, note){
       ? "Renomeie cada falante de uma vez na aba Transcrição (ex.: Falante 1 → Renan)."
       : "Confira os trechos e troque o falante de cada um na aba Transcrição — a tesoura divide um trecho em frases.") +
     " Gerando agora o <b>resumo com IA</b> (tópicos, decisões e tarefas) — veja na aba Resumo." + (note || ""));
+  notifyDone("Transcrição pronta",
+    segs.length + (segs.length === 1 ? " trecho transcrito" : " trechos transcritos") +
+    ". Gerando o resumo com IA…");
   switchTab("transcript");
   toast("Transcrição com IA pronta: " + segs.length + (segs.length === 1 ? " trecho" : " trechos") +
     ". Gerando o resumo com IA…");
@@ -2713,6 +2843,8 @@ function generateSummaryAI(opts){
     };
   }
 
+  primeAlertSound();
+  holdWakeLock("summary");
   var controller = window.AbortController ? new AbortController() : null;
   summaryJob.active = true;
   summaryJob.meetingId = m.id;
@@ -2729,6 +2861,7 @@ function generateSummaryAI(opts){
 
   function finish(){
     clearInterval(summaryJob.timer);
+    releaseWakeLock("summary");
     summaryJob.active = false;
     summaryJob.meetingId = null;
     summaryJob.abort = null;
@@ -2802,6 +2935,7 @@ function generateSummaryAI(opts){
         (titleApplied ? ". Título da reunião atualizado para “" + esc(result.title) + "”" : "") + ".");
     }
     renderLibrary();
+    notifyDone("Resumo pronto", "Tópicos, decisões e tarefas na aba Resumo.");
     toast("Resumo com IA pronto: tópicos, decisões e tarefas na aba Resumo.");
   }).catch(function(err){
     if (err && err.name === "AbortError"){
@@ -3133,6 +3267,8 @@ function startRecording(){
     updateDiag();
     return;
   }
+  primeAlertSound();
+  holdWakeLock("recording");
   navigator.mediaDevices.getUserMedia({ audio: true }).then(function(stream){
     rec.stream = stream; rec.chunks = []; rec.stopping = false;
     rec.accumulated = cur().durationSec || 0;
@@ -3164,11 +3300,12 @@ function startRecording(){
     rec.timerId = setInterval(tickTimer, 250); tickTimer();
     setRecUI(); drawLevel();
     setStatus('<span class="dot"></span>Gravando. Não precisa trocar quem está falando em tempo real — ' +
-      'identifique os falantes depois, na aba Transcrição.' +
+      'identifique os falantes depois, na aba Transcrição. <b>Mantenha o app aberto</b> até encerrar — a tela fica acesa durante a gravação.' +
       (SR ? '' : ' <b>Este navegador não transcreve automaticamente</b> — o áudio grava normalmente e você recupera o texto depois.'));
     updateDiag();
     toast("Gravação iniciada.");
   }).catch(function(err){
+    releaseWakeLock("recording");
     var name = err && err.name ? err.name : "";
     setStatus("Não consegui acessar o microfone" + (name ? " (" + esc(name) + ")" : "") +
       ". Verifique a permissão de microfone do navegador/app e tente de novo — ou cole a transcrição / importe um áudio.");
@@ -3186,8 +3323,9 @@ function pauseRecording(){
     rec.startedAt = Date.now(); rec.state = "recording";
     if (rec.recorder && rec.recorder.state==="paused") rec.recorder.resume();
     recog.startedAt = Date.now(); recog.warnedSilent = false;
+    primeAlertSound(); holdWakeLock("recording");
     startRecognition("live"); drawLevel();
-    setStatus('<span class="dot"></span>Gravando. Identifique os falantes depois, na aba Transcrição.');
+    setStatus('<span class="dot"></span>Gravando. Identifique os falantes depois, na aba Transcrição. <b>Mantenha o app aberto</b> até encerrar — a tela fica acesa durante a gravação.');
   }
   tickTimer(); setRecUI(); updateDiag();
 }
@@ -3203,6 +3341,7 @@ function stopRecording(){
   }
 }
 function finishRecording(){
+  releaseWakeLock("recording");
   var m = cur();
   if (rec.chunks.length){
     var type = (rec.recorder && rec.recorder.mimeType) || "audio/webm";
@@ -3472,6 +3611,24 @@ $("btnToggleKey").addEventListener("click", function(){
 $("aiKey").addEventListener("keydown", function(ev){
   if (ev.key === "Enter"){ ev.preventDefault(); $("btnSaveKey").click(); }
 });
+renderNotifyStatus();
+$("btnNotify").addEventListener("click", function(){
+  primeAlertSound();
+  if (!("Notification" in window)){ renderNotifyStatus(); return; }
+  try{
+    Promise.resolve(Notification.requestPermission()).then(function(perm){
+      renderNotifyStatus();
+      if (perm === "granted"){
+        toast("Notificações ativadas: aviso ao concluir a transcrição e o resumo.");
+        try{ if (navigator.vibrate) navigator.vibrate(80); }catch(e){}
+      } else if (perm === "denied"){
+        toast("Notificações bloqueadas nas configurações do navegador.");
+      } else {
+        toast("Permissão de notificação não concedida.");
+      }
+    }).catch(function(){ renderNotifyStatus(); });
+  }catch(e){ renderNotifyStatus(); }
+});
 $("btnTranscribeAI").addEventListener("click", transcribeWithAI);
 $("btnCancelAI").addEventListener("click", function(){
   if (aiJob.xhr) aiJob.xhr.abort();
@@ -3569,5 +3726,5 @@ drawLevel();
 updateDiag();
 })();
 </script>
-<script>if('serviceWorker' in navigator){navigator.serviceWorker.register('sw.js').catch(()=>{})}</script></body>
+</body>
 </html>
