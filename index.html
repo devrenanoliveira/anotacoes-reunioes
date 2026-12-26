@@ -127,6 +127,26 @@ label.field input,label.field select{
 .rec-status{color:var(--muted);font-size:.9rem;margin-top:4px;max-width:520px}
 .rec-status .dot{display:inline-block;width:9px;height:9px;border-radius:50%;background:var(--red);margin-right:6px;vertical-align:1px}
 .rec-controls{display:flex;gap:8px;flex-wrap:wrap;margin-left:auto}
+.rec-source{margin-bottom:18px}
+.rec-source .lbl{font-size:.8rem;font-weight:600;color:var(--muted);margin-bottom:8px;display:block}
+.source-opts{display:grid;grid-template-columns:1fr;gap:8px}
+@media(min-width:560px){.source-opts{grid-template-columns:1fr 1fr}}
+.source-opt{
+  text-align:left;background:var(--panel);border:1px solid var(--line);border-radius:12px;
+  padding:12px 14px;display:block;width:100%;
+}
+.source-opt strong{display:block;font-size:.95rem;color:var(--ink)}
+.source-opt span{display:block;font-size:.85rem;color:var(--muted);margin-top:2px}
+.source-opt.on{border-color:var(--gold);box-shadow:inset 0 0 0 1px var(--gold);background:rgba(245,158,11,.07)}
+.source-opt:disabled{opacity:.45;cursor:not-allowed}
+.source-help{margin-top:10px;border:1px solid var(--line);border-radius:12px;padding:12px 16px;background:var(--bg2);color:var(--muted);font-size:.9rem;line-height:1.55}
+.source-help[hidden]{display:none}
+.source-help b{color:var(--ink)}
+.source-help ol{margin:8px 0;padding-left:20px}
+.source-help li{margin:4px 0}
+.source-help p{margin:8px 0 0}
+.source-unsupported{border:1px solid var(--gold);background:rgba(245,158,11,.09);border-radius:10px;padding:10px 12px;color:var(--ink)}
+.source-unsupported[hidden]{display:none}
 #level{width:100%;height:38px;display:block;margin-top:16px;background:var(--bg2);border:1px solid var(--line);border-radius:10px}
 .speakers{margin-top:16px}
 .speakers .lbl{font-size:.8rem;font-weight:600;color:var(--muted);margin-bottom:8px;display:block}
@@ -401,6 +421,30 @@ input[type=file]{display:none}
         <!-- RECORD -->
         <section class="view on" id="view-record">
       <section class="panel recorder" aria-label="Gravador">
+        <div class="rec-source">
+          <span class="lbl">Fonte da gravação</span>
+          <div class="source-opts" role="group" aria-label="Fonte da gravação">
+            <button class="source-opt on" id="srcMic" type="button" aria-pressed="true">
+              <strong>Microfone</strong>
+              <span>Presencial — capta você e o ambiente</span>
+            </button>
+            <button class="source-opt" id="srcOnline" type="button" aria-pressed="false">
+              <strong>Reunião online (aba + microfone)</strong>
+              <span>Meet no notebook, mesmo de fone — capta você e as pessoas online</span>
+            </button>
+          </div>
+          <div class="source-help" id="onlineHelp" hidden>
+            <b>Como gravar a reunião online:</b>
+            <ol>
+              <li>No <b>notebook</b>, abra este app em uma aba do <b>Chrome</b> e deixe a reunião (Meet) em outra aba.</li>
+              <li>Toque no botão de gravar abaixo.</li>
+              <li>Na janela do Chrome, escolha a <b>aba do Meet</b> e marque <b>“Compartilhar áudio da guia”</b> — sem isso, o áudio das outras pessoas não entra.</li>
+              <li>Volte para a aba do Meet e conduza a reunião normalmente, de fone mesmo: a voz das pessoas vem direto da aba e a sua, do microfone do fone. Mantenha esta aba aberta até encerrar.</li>
+            </ol>
+            <p>Ao encerrar aqui (ou parar o compartilhamento na barra do Chrome), o áudio completo fica salvo — depois é só <b>Transcrever com IA</b> na aba IA. Avise os participantes que você está gravando.</p>
+            <p class="source-unsupported" id="onlineUnsupported" hidden><b>Neste aparelho/navegador não dá para capturar o áudio de outra aba</b> — no celular, o navegador não oferece isso. Para gravar a reunião online com fone, abra este app no <b>Chrome do notebook</b>. Aqui, use a fonte <b>Microfone</b>.</p>
+          </div>
+        </div>
         <div class="rec-row">
           <button class="rec-btn" id="btnRec" type="button" aria-label="Gravar reunião">
             <svg id="recIcon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="9" y="2" width="6" height="12" rx="3"/><path d="M5 10a7 7 0 0 0 14 0M12 19v3"/></svg>
@@ -3025,9 +3069,12 @@ function ataText(m){
 var SR = window.SpeechRecognition || window.webkitSpeechRecognition || null;
 var rec = {
   state: "idle",            /* idle | recording | paused */
+  source: "mic",            /* mic | online (aba do Meet + microfone) */
   stream: null, recorder: null, chunks: [],
+  extraStreams: [],         /* online: stream da aba + stream do microfone */
   startedAt: 0, accumulated: 0, timerId: null,
   audioCtx: null, analyser: null, rafId: null, stopping: false,
+  starting: false, endedByShare: false,
   segAtStart: 0
 };
 /* estado do reconhecimento de voz (transcrição ao vivo e do áudio reproduzido) */
@@ -3054,12 +3101,15 @@ function elapsed(){
 function setRecUI(){
   var recording = rec.state!=="idle";
   $("btnRec").classList.toggle("recording", rec.state==="recording");
-  $("btnRec").setAttribute("aria-label", recording ? "Gravação em andamento" : "Gravar reunião");
+  $("btnRec").setAttribute("aria-label", recording ? "Gravação em andamento"
+    : rec.source==="online" ? "Gravar reunião online (aba + microfone)" : "Gravar reunião");
   $("btnPause").disabled = !recording;
   $("btnPause").textContent = rec.state==="paused" ? "Retomar" : "Pausar";
   $("btnMarker").disabled = !recording;
   $("btnStop").disabled = !recording;
-  $("btnRec").disabled = recording;
+  $("btnRec").disabled = recording || rec.starting;
+  $("srcMic").disabled = recording || rec.starting;
+  $("srcOnline").disabled = recording || rec.starting;
   var dot = $("recDot");
   if (dot){
     dot.hidden = !recording;
@@ -3069,8 +3119,10 @@ function setRecUI(){
 function setStatus(html){ $("recStatus").innerHTML = html; }
 function tickTimer(){
   $("timer").textContent = fmtTime(elapsed());
-  /* vigia: gravando há um tempo e nenhuma fala reconhecida -> avisa na tela */
-  if (rec.state === "recording" && SR && !recog.fatal){
+  /* vigia: gravando há um tempo e nenhuma fala reconhecida -> avisa na tela
+     (no modo online a transcrição ao vivo só ouve o microfone, então silêncio
+     dela não significa problema — o áudio completo está sendo salvo) */
+  if (rec.state === "recording" && rec.source !== "online" && SR && !recog.fatal){
     var silentFor = (Date.now() - Math.max(recog.startedAt, recog.lastResultAt)) / 1000;
     if (silentFor > 15 && !recog.warnedSilent){
       recog.warnedSilent = true;
@@ -3115,7 +3167,11 @@ function updateDiag(){
         : "Confira a permissão de microfone do navegador/app e tente gravar de novo — ou transcreva o áudio salvo com IA, na aba IA.");
   } else if (rec.state === "recording" || playback.active){
     var silentFor = (Date.now() - Math.max(recog.startedAt, recog.lastResultAt)) / 1000;
-    if (recog.captured === 0 && silentFor > 15){
+    if (rec.state === "recording" && rec.source === "online"){
+      html = "<b>Gravando aba + microfone.</b> A transcrição ao vivo capta só a <b>sua voz</b> (" +
+        recog.captured + (recog.captured === 1 ? " trecho" : " trechos") +
+        "); o áudio completo — você e as pessoas da reunião — está sendo salvo e entra na <b>Transcrição com IA</b> ao encerrar.";
+    } else if (recog.captured === 0 && silentFor > 15){
       level = "warn";
       html = "<b>Nenhuma fala reconhecida ainda</b> (" + Math.round(silentFor) + "s). " +
         "Confira: internet ativa (a transcrição do Chrome usa a rede), permissão de microfone e fale perto do aparelho. " +
@@ -3130,7 +3186,9 @@ function updateDiag(){
           ? ' · <span class="mono">último erro: ' + esc(recog.lastError) + " (tentando de novo sozinho)</span>" : "");
     }
   } else if (rec.state === "paused"){
-    html = "<b>Gravação pausada.</b> A transcrição volta junto ao retomar. Trechos reconhecidos até aqui: " + recog.captured + ".";
+    html = "<b>Gravação pausada.</b> " +
+      (rec.source === "online" ? "O compartilhamento da aba continua ativo; nada é gravado enquanto pausado. " : "") +
+      "A transcrição volta junto ao retomar. Trechos reconhecidos até aqui: " + recog.captured + ".";
   } else {
     html = "<b>Transcrição ao vivo disponível</b> neste navegador (" + esc($("mLang").value) + "), " +
       "mas ela depende do serviço de voz do navegador e pode falhar (erro “network”). " +
@@ -3259,8 +3317,87 @@ function stopRecognition(){
   setInterim("");
 }
 
+/* ---------- fonte da gravação: microfone ou reunião online (aba + microfone) ---------- */
+function displaySupported(){
+  var AC = window.AudioContext || window.webkitAudioContext;
+  return !!(navigator.mediaDevices && navigator.mediaDevices.getDisplayMedia &&
+    AC && AC.prototype && AC.prototype.createMediaStreamDestination);
+}
+function setRecSource(src){
+  if (rec.state !== "idle" || rec.starting) return;
+  rec.source = src;
+  $("srcMic").classList.toggle("on", src === "mic");
+  $("srcMic").setAttribute("aria-pressed", src === "mic" ? "true" : "false");
+  $("srcOnline").classList.toggle("on", src === "online");
+  $("srcOnline").setAttribute("aria-pressed", src === "online" ? "true" : "false");
+  $("onlineHelp").hidden = src !== "online";
+  if (src === "online"){
+    $("onlineUnsupported").hidden = displaySupported();
+    setStatus(displaySupported()
+      ? "Fonte online: toque no botão de gravar, escolha a aba do Meet e marque <b>“Compartilhar áudio da guia”</b>."
+      : "Neste aparelho/navegador não dá para capturar o áudio de outra aba. Abra o app no <b>Chrome do notebook</b> para gravar a reunião online — aqui, use a fonte <b>Microfone</b>.");
+  } else {
+    setStatus("Toque no microfone para gravar e transcrever ao vivo.");
+  }
+  setRecUI();
+}
+function stopTracks(stream){
+  if (!stream) return;
+  stream.getTracks().forEach(function(t){ t.onended = null; try{ t.stop(); }catch(e){} });
+}
+function recordingStatusHtml(){
+  if (rec.source === "online")
+    return '<span class="dot"></span>Gravando <b>aba + microfone</b>. Pode voltar para a aba do Meet — ' +
+      'mantenha esta aba aberta e não pare o compartilhamento até encerrar. ' +
+      'A transcrição ao vivo capta só a sua voz; o áudio completo fica salvo para <b>Transcrever com IA</b> ao encerrar.';
+  return '<span class="dot"></span>Gravando. Não precisa trocar quem está falando em tempo real — ' +
+    'identifique os falantes depois, na aba Transcrição. <b>Mantenha o app aberto</b> até encerrar — a tela fica acesa durante a gravação.' +
+    (SR ? '' : ' <b>Este navegador não transcreve automaticamente</b> — o áudio grava normalmente e você recupera o texto depois.');
+}
+/* início comum aos dois modos: recordStream é o que o MediaRecorder grava
+   (microfone puro ou a mistura aba+microfone); rec.audioCtx/rec.analyser já
+   vêm preparados por quem chamou */
+function beginRecording(recordStream){
+  rec.starting = false;
+  rec.stream = recordStream; rec.chunks = []; rec.stopping = false; rec.endedByShare = false;
+  rec.accumulated = cur().durationSec || 0;
+  rec.startedAt = Date.now(); rec.state = "recording";
+  rec.segAtStart = cur().segments.length;
+  recog.captured = 0; recog.restarts = 0; recog.errors = 0;
+  recog.lastError = ""; recog.lastErrorMsg = ""; recog.fatal = false;
+  recog.lastResultAt = 0; recog.startedAt = Date.now(); recog.warnedSilent = false;
+
+  if (window.MediaRecorder){
+    var mime = "";
+    ["audio/webm;codecs=opus","audio/webm","audio/mp4","audio/ogg"].forEach(function(c){
+      if (!mime && MediaRecorder.isTypeSupported && MediaRecorder.isTypeSupported(c)) mime = c;
+    });
+    rec.recorder = new MediaRecorder(recordStream, mime ? {mimeType:mime} : undefined);
+    rec.recorder.ondataavailable = function(ev){ if (ev.data && ev.data.size) rec.chunks.push(ev.data); };
+    rec.recorder.onstop = finishRecording;
+    rec.recorder.start(1000);
+  }
+  startRecognition("live");
+  rec.timerId = setInterval(tickTimer, 250); tickTimer();
+  setRecUI(); drawLevel();
+  setStatus(recordingStatusHtml());
+  updateDiag();
+  toast(rec.source === "online"
+    ? "Gravação iniciada — aba + microfone. Pode voltar para a aba do Meet."
+    : "Gravação iniciada.");
+}
+function failStart(statusHtml, toastMsg){
+  rec.starting = false;
+  releaseWakeLock("recording");
+  setRecUI();
+  setStatus(statusHtml);
+  if (toastMsg) toast(toastMsg);
+  updateDiag();
+}
 function startRecording(){
   if (playback.active){ toast("Pare a transcrição do áudio antes de gravar."); return; }
+  if (rec.state !== "idle" || rec.starting) return;
+  if (rec.source === "online"){ startOnlineRecording(); return; }
   if (!navigator.mediaDevices || !navigator.mediaDevices.getUserMedia){
     setStatus("Este navegador não permite acessar o microfone aqui. Cole a transcrição ou importe o áudio.");
     toast("Microfone indisponível neste navegador.");
@@ -3269,48 +3406,115 @@ function startRecording(){
   }
   primeAlertSound();
   holdWakeLock("recording");
+  rec.starting = true; setRecUI();
   navigator.mediaDevices.getUserMedia({ audio: true }).then(function(stream){
-    rec.stream = stream; rec.chunks = []; rec.stopping = false;
-    rec.accumulated = cur().durationSec || 0;
-    rec.startedAt = Date.now(); rec.state = "recording";
-    rec.segAtStart = cur().segments.length;
-    recog.captured = 0; recog.restarts = 0; recog.errors = 0;
-    recog.lastError = ""; recog.lastErrorMsg = ""; recog.fatal = false;
-    recog.lastResultAt = 0; recog.startedAt = Date.now(); recog.warnedSilent = false;
-
-    if (window.MediaRecorder){
-      var mime = "";
-      ["audio/webm;codecs=opus","audio/webm","audio/mp4","audio/ogg"].forEach(function(c){
-        if (!mime && MediaRecorder.isTypeSupported && MediaRecorder.isTypeSupported(c)) mime = c;
-      });
-      rec.recorder = new MediaRecorder(stream, mime ? {mimeType:mime} : undefined);
-      rec.recorder.ondataavailable = function(ev){ if (ev.data && ev.data.size) rec.chunks.push(ev.data); };
-      rec.recorder.onstop = finishRecording;
-      rec.recorder.start(1000);
-    }
     try{
       rec.audioCtx = new (window.AudioContext || window.webkitAudioContext)();
       var src = rec.audioCtx.createMediaStreamSource(stream);
       rec.analyser = rec.audioCtx.createAnalyser();
       rec.analyser.fftSize = 256;
       src.connect(rec.analyser);
-    }catch(e){ rec.analyser = null; }
-
-    startRecognition("live");
-    rec.timerId = setInterval(tickTimer, 250); tickTimer();
-    setRecUI(); drawLevel();
-    setStatus('<span class="dot"></span>Gravando. Não precisa trocar quem está falando em tempo real — ' +
-      'identifique os falantes depois, na aba Transcrição. <b>Mantenha o app aberto</b> até encerrar — a tela fica acesa durante a gravação.' +
-      (SR ? '' : ' <b>Este navegador não transcreve automaticamente</b> — o áudio grava normalmente e você recupera o texto depois.'));
-    updateDiag();
-    toast("Gravação iniciada.");
+    }catch(e){ rec.analyser = null; rec.audioCtx = null; }
+    beginRecording(stream);
   }).catch(function(err){
-    releaseWakeLock("recording");
     var name = err && err.name ? err.name : "";
-    setStatus("Não consegui acessar o microfone" + (name ? " (" + esc(name) + ")" : "") +
-      ". Verifique a permissão de microfone do navegador/app e tente de novo — ou cole a transcrição / importe um áudio.");
-    toast("Microfone não autorizado.");
-    updateDiag();
+    failStart("Não consegui acessar o microfone" + (name ? " (" + esc(name) + ")" : "") +
+      ". Verifique a permissão de microfone do navegador/app e tente de novo — ou cole a transcrição / importe um áudio.",
+      "Microfone não autorizado.");
+  });
+}
+/* reunião online: captura o áudio da aba do Meet (getDisplayMedia) e mistura
+   com o microfone via WebAudio, para gravar todo mundo mesmo de fone */
+function startOnlineRecording(){
+  if (!displaySupported()){
+    $("onlineHelp").hidden = false;
+    $("onlineUnsupported").hidden = false;
+    setStatus("Neste aparelho/navegador não dá para capturar o áudio de outra aba. Abra o app no <b>Chrome do notebook</b> para gravar a reunião online — aqui, use a fonte <b>Microfone</b>.");
+    toast("Captura de aba indisponível aqui — use o Chrome do notebook.");
+    return;
+  }
+  if (!navigator.mediaDevices.getUserMedia){
+    setStatus("Este navegador não permite acessar o microfone aqui, e a gravação online precisa dele para captar a sua voz.");
+    toast("Microfone indisponível neste navegador.");
+    return;
+  }
+  primeAlertSound();
+  holdWakeLock("recording");
+  rec.starting = true; setRecUI();
+  setStatus("Escolha a <b>aba do Meet</b> na janela do Chrome e marque <b>“Compartilhar áudio da guia”</b>…");
+  navigator.mediaDevices.getDisplayMedia({
+    video: { displaySurface: "browser" },
+    audio: { echoCancellation: false, noiseSuppression: false, autoGainControl: false },
+    selfBrowserSurface: "exclude",
+    systemAudio: "exclude"
+  }).then(function(displayStream){
+    if (!displayStream.getAudioTracks().length){
+      stopTracks(displayStream);
+      failStart("A aba compartilhada veio <b>sem áudio</b>, então nada foi gravado. Toque em gravar de novo, escolha a <b>aba do Meet</b> (não a janela nem a tela inteira) e marque <b>“Compartilhar áudio da guia”</b> na janela do Chrome.",
+        "Aba sem áudio — marque “Compartilhar áudio da guia”.");
+      return;
+    }
+    setStatus("Aba capturada. Agora libere o <b>microfone</b> para a sua voz entrar na gravação…");
+    navigator.mediaDevices.getUserMedia({ audio: true }).then(function(micStream){
+      var ctx = null;
+      try{
+        ctx = new (window.AudioContext || window.webkitAudioContext)();
+        if (ctx.state === "suspended") ctx.resume();
+        var dest = ctx.createMediaStreamDestination();
+        var master = ctx.createGain();
+        var comp = ctx.createDynamicsCompressor();
+        master.connect(comp);
+        comp.connect(dest);
+        rec.analyser = ctx.createAnalyser();
+        rec.analyser.fftSize = 256;
+        comp.connect(rec.analyser);
+        /* só o áudio da aba entra na mistura; o vídeo do compartilhamento é
+           ignorado (a track fica viva para o Chrome manter o compartilhamento).
+           Nada é ligado à saída de som, para não gerar eco no fone. */
+        ctx.createMediaStreamSource(new MediaStream(displayStream.getAudioTracks())).connect(master);
+        ctx.createMediaStreamSource(micStream).connect(master);
+        rec.audioCtx = ctx;
+        rec.extraStreams = [displayStream, micStream];
+        /* parar o compartilhamento na barra do Chrome (ou fechar a aba do
+           Meet) encerra a gravação com segurança, salvando o áudio até ali */
+        displayStream.getTracks().forEach(function(t){
+          t.onended = function(){
+            if (rec.state === "idle" || rec.stopping || rec.source !== "online") return;
+            rec.endedByShare = true;
+            toast("Compartilhamento da aba encerrado — salvando o áudio gravado até aqui.");
+            stopRecording();
+          };
+        });
+        micStream.getAudioTracks().forEach(function(t){
+          t.onended = function(){
+            if (rec.state === "idle" || rec.stopping) return;
+            toast("O microfone parou (fone desconectado?) — a gravação continua só com o áudio da aba.");
+          };
+        });
+        beginRecording(dest.stream);
+      }catch(e){
+        if (ctx) ctx.close().catch(function(){});
+        rec.audioCtx = null; rec.analyser = null; rec.extraStreams = [];
+        stopTracks(displayStream); stopTracks(micStream);
+        failStart("Não consegui misturar o áudio da aba com o microfone neste navegador. Tente no <b>Chrome do notebook</b>, atualizado.",
+          "Não consegui iniciar a gravação online.");
+      }
+    }).catch(function(err){
+      stopTracks(displayStream);
+      var name = err && err.name ? err.name : "";
+      failStart("Não consegui acessar o microfone" + (name ? " (" + esc(name) + ")" : "") +
+        ", e a gravação online precisa dele para captar a sua voz. O compartilhamento da aba foi encerrado — verifique a permissão de microfone e tente de novo.",
+        "Microfone não autorizado.");
+    });
+  }).catch(function(err){
+    var name = err && err.name ? err.name : "";
+    if (name === "NotAllowedError")
+      failStart("<b>Compartilhamento cancelado</b> — nada foi gravado. Para gravar a reunião online, toque em gravar de novo, escolha a <b>aba do Meet</b> e marque <b>“Compartilhar áudio da guia”</b>.",
+        "Compartilhamento cancelado.");
+    else
+      failStart("Não consegui capturar a aba" + (name ? " (" + esc(name) + ")" : "") +
+        ". Abra o app no <b>Chrome do notebook</b>, com a reunião em outra aba, e tente de novo.",
+        "Não consegui capturar a aba.");
   });
 }
 function pauseRecording(){
@@ -3318,14 +3522,16 @@ function pauseRecording(){
     rec.accumulated = elapsed(); rec.state = "paused";
     if (rec.recorder && rec.recorder.state==="recording") rec.recorder.pause();
     stopRecognition();
-    setStatus("Gravação pausada. Toque em Retomar para continuar de onde parou.");
+    setStatus("Gravação pausada." +
+      (rec.source === "online" ? " O compartilhamento da aba continua ativo; nada é gravado enquanto pausado." : "") +
+      " Toque em Retomar para continuar de onde parou.");
   } else if (rec.state === "paused"){
     rec.startedAt = Date.now(); rec.state = "recording";
     if (rec.recorder && rec.recorder.state==="paused") rec.recorder.resume();
     recog.startedAt = Date.now(); recog.warnedSilent = false;
     primeAlertSound(); holdWakeLock("recording");
     startRecognition("live"); drawLevel();
-    setStatus('<span class="dot"></span>Gravando. Identifique os falantes depois, na aba Transcrição. <b>Mantenha o app aberto</b> até encerrar — a tela fica acesa durante a gravação.');
+    setStatus(recordingStatusHtml());
   }
   tickTimer(); setRecUI(); updateDiag();
 }
@@ -3343,6 +3549,10 @@ function stopRecording(){
 function finishRecording(){
   releaseWakeLock("recording");
   var m = cur();
+  var wasOnline = rec.source === "online";
+  var shareNote = rec.endedByShare
+    ? "O compartilhamento da aba foi encerrado, então finalizei a gravação e salvei o áudio até esse ponto. "
+    : "";
   if (rec.chunks.length){
     var type = (rec.recorder && rec.recorder.mimeType) || "audio/webm";
     m.audioBlob = new Blob(rec.chunks, {type:type});
@@ -3351,15 +3561,26 @@ function finishRecording(){
     var ext = type.indexOf("mp4") >= 0 ? "mp4" : type.indexOf("ogg") >= 0 ? "ogg" : "webm";
     m.audioName = "gravacao-" + slugName(m) + "." + ext;
   }
-  if (rec.stream) rec.stream.getTracks().forEach(function(t){ t.stop(); });
+  stopTracks(rec.stream);
+  (rec.extraStreams || []).forEach(stopTracks);
+  rec.extraStreams = [];
   if (rec.audioCtx) rec.audioCtx.close().catch(function(){});
   clearInterval(rec.timerId);
   cancelAnimationFrame(rec.rafId);
   rec.state = "idle"; rec.stream = null; rec.recorder = null; rec.analyser = null; rec.chunks = [];
+  rec.starting = false; rec.endedByShare = false; rec.audioCtx = null;
   $("timer").textContent = fmtTime(m.durationSec||0);
   setRecUI(); drawLevel(); renderAudio(); renderStats(); renderLibrary(); renderSegments();
   var capturedNow = m.segments.length - rec.segAtStart;
-  if (capturedNow <= 0 && (m.durationSec||0) >= 5){
+  if (wasOnline && m.audioBlob){
+    /* online: a transcrição ao vivo só ouviu o microfone dele; o texto
+       completo (todo mundo) vem da IA sobre o áudio misturado salvo */
+    setStatus(shareNote + "Gravação encerrada e <b>áudio completo salvo</b> (você + as pessoas da reunião). " +
+      "Toque em <b>Transcrever com IA</b> para gerar a transcrição de todo mundo" +
+      (capturedNow > 0 ? " — os trechos ao vivo abaixo captaram só a sua voz e serão substituídos." : "."));
+    switchTab("ai");
+    toast("Áudio completo salvo — toque em Transcrever com IA.");
+  } else if (capturedNow <= 0 && (m.durationSec||0) >= 5){
     /* áudio salvo, transcrição vazia: explica e leva à recuperação */
     setStatus("Gravação encerrada e <b>áudio salvo</b>, mas a transcrição ao vivo não capturou falas" +
       (recog.lastError ? " (erro: " + esc(recog.lastError) + " — " + esc(recog.lastErrorMsg) + ")" : "") +
@@ -3367,7 +3588,7 @@ function finishRecording(){
     switchTab("ai");
     toast("Áudio salvo, sem transcrição. Toque em Transcrever com IA.");
   } else {
-    setStatus("Gravação encerrada. Confira os falantes na aba Transcrição e veja o resumo na aba Resumo.");
+    setStatus(shareNote + "Gravação encerrada. Confira os falantes na aba Transcrição e veja o resumo na aba Resumo.");
     if (aiSettings.keys[aiSettings.provider]){
       toast("Gravação encerrada — gerando o resumo com IA…");
       generateSummaryAI({ meeting: m, auto: true });
@@ -3456,7 +3677,7 @@ $("btnTheme").addEventListener("click", function(){
 $("btnNew").addEventListener("click", function(){
   if (rec.state!=="idle"){ toast("Encerre a gravação antes de criar outra reunião."); return; }
   newMeeting(); deleteArmed = false; syncDeleteBtn(); renderAll(); switchTab("record");
-  setStatus("Toque no microfone para gravar e transcrever ao vivo.");
+  setRecSource(rec.source);
   $("mTitle").focus();
   window.scrollTo({top:0, behavior:"smooth"});
 });
@@ -3468,6 +3689,8 @@ $("mParticipants").addEventListener("input", function(){
 $("mDate").addEventListener("change", function(){ cur().date = this.value; renderLibrary(); });
 $("searchLib").addEventListener("input", renderLibrary);
 
+$("srcMic").addEventListener("click", function(){ setRecSource("mic"); });
+$("srcOnline").addEventListener("click", function(){ setRecSource("online"); });
 $("btnRec").addEventListener("click", startRecording);
 $("btnPause").addEventListener("click", pauseRecording);
 $("btnStop").addEventListener("click", stopRecording);
