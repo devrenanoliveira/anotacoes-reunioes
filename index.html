@@ -201,12 +201,24 @@ details.paste textarea{width:100%;margin-top:12px;background:var(--bg2);border:1
 .sum-source{font-size:.85rem;color:var(--muted);border:1px solid var(--line);background:var(--panel);
   border-radius:10px;padding:9px 13px;margin-bottom:18px}
 .sum-source b{color:var(--gold)}
+.sum-head{margin-bottom:20px}
+.sum-title{font-size:1.45rem;line-height:1.25;margin:0 0 6px;font-weight:700;overflow-wrap:anywhere}
+.sum-meta{display:flex;gap:6px 16px;flex-wrap:wrap;color:var(--muted);font-size:.88rem}
+.sum-meta .mi{display:inline-flex;align-items:center;gap:6px}
+.sum-meta svg{width:15px;height:15px;flex:none;color:var(--faint)}
 .sum-overview{font-size:1.02rem;line-height:1.65;margin:0;overflow-wrap:anywhere}
-.topic{margin-bottom:14px}
-.topic .tt{font-weight:700;display:block;margin-bottom:2px}
+.topic{margin-bottom:18px}
+.topic:last-child{margin-bottom:0}
+.topic .tt{font-weight:700;font-size:1.06rem;display:block;margin:0 0 7px;overflow-wrap:anywhere}
 .topic p{margin:0;color:var(--muted);overflow-wrap:anywhere}
-.sum-block{margin-bottom:22px}
-.sum-block h3{margin:0 0 9px;font-size:.95rem;color:var(--gold);letter-spacing:.01em}
+.topic ul{margin:0;padding-left:20px}
+.topic li{margin-bottom:9px;line-height:1.6;overflow-wrap:anywhere}
+.topic li::marker{color:var(--faint)}
+.topic li strong{font-weight:700}
+.mention{color:var(--blue);font-weight:600;white-space:nowrap}
+[data-theme="light"] .mention{color:#1D5FD1}
+.sum-block{margin-bottom:24px}
+.sum-block h3{margin:0 0 10px;font-size:1.22rem;font-weight:700;color:var(--ink);letter-spacing:-.01em}
 .sum-block ul{margin:0;padding-left:20px}
 .sum-block li{margin-bottom:7px;overflow-wrap:anywhere}
 .sum-block li .ref{font-family:"IBM Plex Mono",monospace;font-size:.78rem;color:var(--faint)}
@@ -496,7 +508,7 @@ input[type=file]{display:none}
         <!-- SUMMARY -->
         <section class="view" id="view-summary">
           <p class="sum-intro"><b>Resumo com IA</b> lê a transcrição inteira e sintetiza o que foi discutido —
-            tópicos principais, decisões, pontos em aberto e tarefas — sem repetir as falas.
+            título da reunião, visão geral, tópicos principais com quem propôs o quê, decisões, pontos em aberto e tarefas — sem repetir as falas.
             Usa o provedor e a chave já configurados na aba IA (a transcrição em texto é enviada a ele).
             Sem chave, entra o resumo simples, gerado no aparelho a partir de trechos da transcrição.</p>
           <div class="sum-actions">
@@ -569,7 +581,7 @@ input[type=file]{display:none}
   </div>
 
   <footer>
-    <span>Anotações de Reuniões · v1.4</span>
+    <span>Anotações de Reuniões · v1.5</span>
     <span id="speechNote"></span>
   </footer>
 </div>
@@ -1885,13 +1897,45 @@ function renderSummary(){
     : '<b>Resumo simples</b>, gerado neste aparelho a partir de trechos da transcrição. ' +
       'Para tópicos e decisões sintetizados, toque em “Gerar resumo com IA”.') + '</div>';
 
+  function bulletHtml(b){
+    if (typeof b === "string") return '<li>' + esc(b) + '</li>';
+    var lead = (b.lead || "").trim();
+    if (lead && !/[.!?…:]$/.test(lead)) lead += ".";
+    var detail = (b.detail || "").trim();
+    var mention = b.speaker ? '<span class="mention">@' + esc(b.speaker) + '</span> ' : '';
+    /* com @falante, o detail é a continuação da frase ("sugeriu...", "descreveu...") */
+    return '<li>' + (lead ? '<strong>' + esc(lead) + '</strong> ' : '') +
+      mention + esc(detail) + '</li>';
+  }
+  var headTitle = s.title || m.title;
+  var speakersSeen = [];
+  m.segments.forEach(function(seg){
+    if (seg.speaker && seg.speaker !== "Nota" && speakersSeen.indexOf(seg.speaker) < 0)
+      speakersSeen.push(seg.speaker);
+  });
+  var people = m.participants.length ? m.participants : speakersSeen;
+  var calSvg = '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><rect x="3" y="5" width="18" height="16" rx="2"/><path d="M3 10h18M8 3v4M16 3v4"/></svg>';
+  var clockSvg = '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><circle cx="12" cy="12" r="9"/><path d="M12 7v5l3 2"/></svg>';
+  var userSvg = '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><circle cx="12" cy="8" r="4"/><path d="M4 21c1.5-3.5 4.5-5 8-5s6.5 1.5 8 5"/></svg>';
+  var headHtml = headTitle ?
+    '<div class="sum-head"><h3 class="sum-title">' + esc(headTitle) + '</h3>' +
+    '<div class="sum-meta">' +
+      (m.date ? '<span class="mi">' + calSvg + esc(fmtDate(m.date)) + '</span>' : '') +
+      (m.durationSec ? '<span class="mi">' + clockSvg + esc(fmtTime(m.durationSec)) + '</span>' : '') +
+      (people.length ? '<span class="mi">' + userSvg + esc(people.join(", ")) + '</span>' : '') +
+    '</div></div>' : '';
+
   var mainHtml = "";
   if (s.overview)
     mainHtml += '<div class="sum-block"><h3>Visão geral</h3><p class="sum-overview">' + esc(s.overview) + '</p></div>';
   if (s.topics && s.topics.length){
     mainHtml += '<div class="sum-block"><h3>Tópicos principais</h3>' + s.topics.map(function(t){
-      return '<div class="topic"><span class="tt">' + esc(t.title) + '</span>' +
-        (t.detail ? '<p>' + esc(t.detail) + '</p>' : '') + '</div>';
+      var bullets = (t.bullets && t.bullets.length) ? t.bullets
+        : (t.detail ? [{ lead: "", detail: t.detail, speaker: "" }] : []);
+      return '<div class="topic">' +
+        (t.title ? '<span class="tt">' + esc(t.title) + '</span>' : '') +
+        (bullets.length ? '<ul>' + bullets.map(bulletHtml).join("") + '</ul>' : '') +
+        '</div>';
     }).join("") + '</div>';
   } else if (s.highlights && s.highlights.length){
     mainHtml += '<div class="sum-block"><h3>Pontos principais</h3>' + list(s.highlights) + '</div>';
@@ -1900,9 +1944,11 @@ function renderSummary(){
   box.innerHTML =
     (m.summaryStale ? '<div class="stale-note">A transcrição ou os falantes mudaram depois que este resumo foi gerado. ' +
       'Toque em “Gerar resumo com IA” para atualizar.</div>' : '') +
-    sourceHtml + mainHtml +
-    '<div class="sum-block"><h3>Decisões</h3>' + list(s.decisions) + '</div>' +
-    '<div class="sum-block"><h3>Pontos em aberto</h3>' + list(s.open) + '</div>' +
+    headHtml + sourceHtml + mainHtml +
+    ((s.decisions && s.decisions.length)
+      ? '<div class="sum-block"><h3>Decisões</h3>' + list(s.decisions) + '</div>' : '') +
+    ((s.open && s.open.length)
+      ? '<div class="sum-block"><h3>Pontos em aberto</h3>' + list(s.open) + '</div>' : '') +
     ((s.keywords && s.keywords.length) ? '<div class="sum-block"><h3>Temas mais citados</h3><div class="kw">' +
       s.keywords.map(function(k){ return '<span class="tag">' + esc(k) + '</span>'; }).join("") + '</div></div>' : '') +
     (shareHtml ? '<div class="sum-block"><h3>Tempo de fala (por palavras)</h3>' + shareHtml + '</div>' : '');
@@ -1996,8 +2042,13 @@ function summaryPrompt(m){
     "- SINTETIZE com suas próprias palavras. NÃO copie nem repita as falas das pessoas, nem monte o resumo colando frases da transcrição.\n" +
     "- Não invente nada: só afirme o que foi dito. Se algo não foi decidido ou não ficou claro, coloque em pontos em aberto — não conclua por conta própria.\n" +
     "- Preserve números, valores, percentuais, prazos, nomes de pessoas, empresas e produtos exatamente como citados.\n" +
-    "- overview: visão geral em 2 a 4 frases — objetivo da reunião e o essencial do que saiu dela.\n" +
-    "- topics: os tópicos principais discutidos (reunião curta: 1 a 3; longa: até 7). Cada um com title curto e detail de 1 a 3 frases explicando o que foi falado, contextos, números e posições relevantes — sem citar falas literais.\n" +
+    "- title: título curto e específico da conversa (3 a 8 palavras, frase nominal, sem ponto final e sem começar com \"Reunião sobre\" ou \"Reunião de\"). Nomeie o assunto concreto discutido, não o formato do encontro.\n" +
+    "- overview: visão geral em 2 a 3 frases curtas — qual é o assunto da conversa, o que foi considerado ou comparado e, explicitamente, se houve uma decisão final claramente registrada ou se não houve. Se não houve decisão, diga isso com todas as letras; não deixe a dúvida implícita.\n" +
+    "- topics: os tópicos principais discutidos (reunião curta: 1 a 3; longa: até 7). Cada tópico tem title = subtítulo curto do tema e bullets = de 1 a 4 itens sobre esse tema.\n" +
+    "- Cada bullet tem três partes: lead = a frase-chave do item, uma afirmação completa e autossuficiente (é o trecho que será exibido em negrito, então ela sozinha já diz o essencial); detail = a explicação que vem depois, com contexto, números, ressalvas e o que ficou indefinido; speaker = o rótulo exato do falante responsável pela sugestão, posição ou descrição (copie o nome como aparece na transcrição, sem \"@\"), ou \"\" se não houver um falante específico.\n" +
+    "- Quando speaker estiver preenchido, detail deve ser a continuação da frase logo após a menção ao falante, começando com um verbo no passado em minúscula (ex.: lead \"A opção X foi apresentada como viável.\", speaker \"Falante 1\", detail \"sugeriu adotar essa opção no próximo passo.\"). Não repita o nome do falante dentro do detail nem comece o detail com \"@\".\n" +
+    "- Quando speaker for \"\", detail é uma frase completa começando com maiúscula (ou \"\" se o lead já disser tudo).\n" +
+    "- Atribua speaker só quando a transcrição deixar claro quem propôs, defendeu ou descreveu aquilo. Em caso de dúvida, use \"\" — nunca chute o autor.\n" +
     "- decisions: só o que foi efetivamente decidido/combinado/aprovado, reformulado. Se nada foi decidido, lista vazia.\n" +
     "- openPoints: dúvidas, pendências e o que ficou para depois, reformulados. Se não houver, lista vazia.\n" +
     "- tasks: só compromissos e ações assumidos explicitamente. text = ação reformulada no infinitivo ou imperativo curto; owner = responsável apenas se citado ou se a pessoa assumiu a tarefa (use o nome/rótulo do falante); due = prazo apenas se citado, como foi dito (ex.: \"sexta-feira\", \"dia 20/01\"). Sem responsável ou prazo citados, use \"\". Não transforme discussão em tarefa.\n" +
@@ -2021,11 +2072,30 @@ function normalizeAISummary(parsed, m, prov, modelId){
       return typeof x === "string" ? x.trim() : (x && x.text ? String(x.text).trim() : "");
     }).filter(Boolean).slice(0, 12);
   }
+  function bullet(v){
+    if (typeof v === "string") return { lead: v.trim(), detail: "", speaker: "" };
+    if (!v || typeof v !== "object") return null;
+    var lead = String(v.lead || v.key || v.headline || "").trim();
+    var detail = String(v.detail || v.description || v.explanation || "").trim();
+    var speaker = String(v.speaker || v.author || "").trim().replace(/^@+/, "");
+    /* se a IA embutiu a menção no detail, tira para não duplicar na renderização */
+    if (speaker && detail.toLowerCase().indexOf("@" + speaker.toLowerCase()) === 0)
+      detail = detail.slice(speaker.length + 1).trim();
+    if (!lead && detail){ lead = detail; detail = ""; speaker = ""; }
+    return (lead || detail) ? { lead: lead, detail: detail, speaker: speaker } : null;
+  }
   var topics = (Array.isArray(parsed.topics) ? parsed.topics : []).map(function(t){
-    if (typeof t === "string") return { title: t.trim(), detail: "" };
-    return { title: String((t && t.title) || "").trim(),
-             detail: String((t && (t.detail || t.description || t.summary)) || "").trim() };
-  }).filter(function(t){ return t.title || t.detail; }).slice(0, 10);
+    if (typeof t === "string") return { title: t.trim(), bullets: [] };
+    if (!t || typeof t !== "object") return { title: "", bullets: [] };
+    var bullets = (Array.isArray(t.bullets) ? t.bullets : (Array.isArray(t.items) ? t.items : []))
+      .map(bullet).filter(Boolean).slice(0, 6);
+    var legacyDetail = String(t.detail || t.description || t.summary || "").trim();
+    if (!bullets.length && legacyDetail)
+      bullets = [{ lead: "", detail: legacyDetail, speaker: "" }];
+    return { title: String(t.title || "").trim(), bullets: bullets };
+  }).filter(function(t){ return t.title || t.bullets.length; }).slice(0, 10);
+  var genTitle = String(parsed.title || "").trim()
+    .replace(/^["“”']+|["“”']+$/g, "").replace(/\.+$/, "").slice(0, 90).trim();
   var tasks = (Array.isArray(parsed.tasks) ? parsed.tasks : []).map(function(t){
     if (typeof t === "string") return { text: cleanTaskText(t), owner: "", due: "" };
     return { text: cleanTaskText(String((t && t.text) || "")),
@@ -2037,6 +2107,7 @@ function normalizeAISummary(parsed, m, prov, modelId){
     source: "ia",
     providerLabel: prov.label,
     modelId: modelId,
+    title: genTitle,
     overview: String(parsed.overview || "").trim(),
     topics: topics,
     highlights: [],
@@ -2047,6 +2118,16 @@ function normalizeAISummary(parsed, m, prov, modelId){
     share: local ? local.share : {},
     generatedAt: new Date().toISOString()
   };
+}
+/* título genérico pode ser substituído pelo título gerado pela IA;
+   título que o usuário escreveu (específico) nunca é sobrescrito */
+function isGenericTitle(title){
+  var t = String(title || "").trim();
+  if (!t) return true;
+  return /^(nova\s+)?reuni[aã]o(\s+(sem\s+t[ií]tulo|nova|de\s+hoje|do\s+dia))?$/i.test(t) ||
+    /^sem\s+t[ií]tulo$/i.test(t) ||
+    /^reuni[aã]o\s+(de\s+)?\d{1,2}[\/\-.]\d{1,2}([\/\-.]\d{2,4})?$/i.test(t) ||
+    /^grava[cç][aã]o(\s+\d+)?$/i.test(t);
 }
 function summaryApiError(prov, status, data, raw){
   if (aiSettings.provider === "gemini") return geminiErrorText(prov, status, data, raw);
@@ -2111,10 +2192,20 @@ function generateSummaryAI(opts){
         responseSchema: {
           type: "OBJECT",
           properties: {
+            title: { type: "STRING" },
             overview: { type: "STRING" },
             topics: { type: "ARRAY", items: { type: "OBJECT",
-              properties: { title: { type: "STRING" }, detail: { type: "STRING" } },
-              required: ["title", "detail"] } },
+              properties: {
+                title: { type: "STRING" },
+                bullets: { type: "ARRAY", items: { type: "OBJECT",
+                  properties: {
+                    lead: { type: "STRING" },
+                    detail: { type: "STRING" },
+                    speaker: { type: "STRING" }
+                  },
+                  required: ["lead", "detail", "speaker"] } }
+              },
+              required: ["title", "bullets"] } },
             decisions: { type: "ARRAY", items: { type: "STRING" } },
             openPoints: { type: "ARRAY", items: { type: "STRING" } },
             tasks: { type: "ARRAY", items: { type: "OBJECT",
@@ -2122,7 +2213,7 @@ function generateSummaryAI(opts){
               required: ["text", "owner", "due"] } },
             keywords: { type: "ARRAY", items: { type: "STRING" } }
           },
-          required: ["overview", "topics", "decisions", "openPoints", "tasks", "keywords"]
+          required: ["title", "overview", "topics", "decisions", "openPoints", "tasks", "keywords"]
         }
       }
     };
@@ -2134,7 +2225,7 @@ function generateSummaryAI(opts){
       response_format: { type: "json_object" },
       messages: [
         { role: "system", content: "Você gera atas de reunião em português brasileiro e responde somente com JSON válido, " +
-          "no formato {\"overview\":\"...\",\"topics\":[{\"title\":\"...\",\"detail\":\"...\"}],\"decisions\":[\"...\"]," +
+          "no formato {\"title\":\"...\",\"overview\":\"...\",\"topics\":[{\"title\":\"...\",\"bullets\":[{\"lead\":\"...\",\"detail\":\"...\",\"speaker\":\"\"}]}],\"decisions\":[\"...\"]," +
           "\"openPoints\":[\"...\"],\"tasks\":[{\"text\":\"...\",\"owner\":\"\",\"due\":\"\"}],\"keywords\":[\"...\"]}." },
         { role: "user", content: prompt }
       ]
@@ -2208,17 +2299,26 @@ function generateSummaryAI(opts){
     if (!parsed || (!parsed.overview && !(parsed.topics && parsed.topics.length)))
       throw { badJson: text.slice(0, 500) };
     var secs = Math.max(1, Math.round((Date.now() - summaryJob.startedAt) / 1000));
+    var prevAITitle = m.summary && m.summary.title ? m.summary.title : "";
     var result = normalizeAISummary(parsed, m, prov, modelId);
     m.summary = result;
     m.summaryStale = false;
+    /* título gerado entra no título editável se ele estiver genérico
+       (ou se for o título que a IA mesma tinha aplicado antes) */
+    var titleApplied = false;
+    if (result.title && (isGenericTitle(m.title) || (prevAITitle && m.title === prevAITitle))){
+      titleApplied = m.title !== result.title;
+      m.title = result.title;
+    }
     var added = mergeSummaryTasks(m, result.tasks);
     finish();
     if (m === cur()){
-      renderSummary(); renderTasks();
+      renderHeader(); renderSummary(); renderTasks();
       setSumOk("<b>Resumo com IA pronto</b> em " + secs + "s via " + esc(prov.label) + " · " + esc(modelId) +
         ": " + result.topics.length + (result.topics.length === 1 ? " tópico" : " tópicos") +
         ", " + result.decisions.length + (result.decisions.length === 1 ? " decisão" : " decisões") +
-        (added ? ", " + added + (added === 1 ? " tarefa nova na aba Tarefas" : " tarefas novas na aba Tarefas") : "") + ".");
+        (added ? ", " + added + (added === 1 ? " tarefa nova na aba Tarefas" : " tarefas novas na aba Tarefas") : "") +
+        (titleApplied ? ". Título da reunião atualizado para “" + esc(result.title) + "”" : "") + ".");
     }
     renderLibrary();
     toast("Resumo com IA pronto: tópicos, decisões e tarefas na aba Resumo.");
@@ -2270,12 +2370,21 @@ function summaryText(m){
   if (s.overview) parts.push("## Visão geral\n" + s.overview);
   if (s.topics && s.topics.length)
     parts.push("## Tópicos principais\n" + s.topics.map(function(t){
-      return "- **" + t.title + "**" + (t.detail ? " — " + t.detail : "");
-    }).join("\n"));
+      var bullets = (t.bullets && t.bullets.length) ? t.bullets
+        : (t.detail ? [{ lead: "", detail: t.detail, speaker: "" }] : []);
+      var lines = bullets.map(function(b){
+        if (typeof b === "string") return "- " + b;
+        var lead = (b.lead || "").trim();
+        if (lead && !/[.!?…:]$/.test(lead)) lead += ".";
+        return "- " + (lead ? "**" + lead + "** " : "") +
+          (b.speaker ? "@" + b.speaker + " " : "") + (b.detail || "").trim();
+      });
+      return (t.title ? "### " + t.title + "\n" : "") + lines.join("\n");
+    }).join("\n\n"));
   else if (s.highlights && s.highlights.length)
     parts.push("## Pontos principais\n" + lines(s.highlights));
-  parts.push("## Decisões\n" + lines(s.decisions));
-  parts.push("## Pontos em aberto\n" + lines(s.open));
+  if (s.decisions && s.decisions.length) parts.push("## Decisões\n" + lines(s.decisions));
+  if (s.open && s.open.length) parts.push("## Pontos em aberto\n" + lines(s.open));
   if (s.keywords && s.keywords.length)
     parts.push("## Temas mais citados\n" + s.keywords.join(", "));
   return parts.join("\n\n");
