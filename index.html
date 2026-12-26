@@ -172,6 +172,11 @@ audio{width:100%;margin-top:16px}
 .view.on{display:block}
 
 /* ---------- transcript ---------- */
+.coverage{display:none;border:1px solid var(--line);border-radius:12px;padding:11px 14px;margin-bottom:12px;background:var(--panel);color:var(--muted);font-size:.9rem;line-height:1.55}
+.coverage.show{display:block}
+.coverage b{color:var(--ink);font-family:"IBM Plex Mono",monospace;font-weight:600}
+.coverage.warn{border-color:var(--gold);background:rgba(245,158,11,.09);color:var(--ink)}
+.coverage .warn-txt{color:var(--gold);font-weight:600}
 .interim{color:var(--faint);font-style:italic;padding:10px 14px;border:1px dashed var(--line);border-radius:10px;margin-bottom:12px;display:none}
 .interim.show{display:block}
 .seg{display:grid;grid-template-columns:64px minmax(0,1fr) auto;gap:12px;padding:12px 6px;border-bottom:1px solid var(--line);align-items:start}
@@ -482,6 +487,7 @@ input[type=file]{display:none}
 
         <!-- TRANSCRIPT -->
         <section class="view" id="view-transcript">
+          <div class="coverage" id="transcriptCoverage" role="status"></div>
           <div class="interim" id="interim"></div>
           <div id="recoverBox"></div>
           <div id="speakerTools"></div>
@@ -581,7 +587,7 @@ input[type=file]{display:none}
   </div>
 
   <footer>
-    <span>Anotações de Reuniões · v1.6</span>
+    <span>Anotações de Reuniões · v1.7</span>
     <span id="speechNote"></span>
   </footer>
 </div>
@@ -681,7 +687,36 @@ function copyText(text, okMsg){
 
 /* ================= render: header / stats / speakers ================= */
 function wordCount(m){
-  return m.segments.reduce(function(n,s){ return n + s.text.split(/\s+/).filter(Boolean).length; }, 0);
+  /* só fala de verdade: notas e marcadores não contam como transcrição */
+  return m.segments.reduce(function(n,s){
+    if (s.marker || s.speaker === "Nota") return n;
+    return n + s.text.split(/\s+/).filter(Boolean).length;
+  }, 0);
+}
+/* cobertura da transcrição: duração × palavras, para perceber trecho faltando */
+function renderTranscriptCoverage(){
+  var box = $("transcriptCoverage");
+  if (!box) return;
+  var m = cur();
+  var falas = m.segments.filter(function(s){ return !s.marker && s.speaker !== "Nota"; }).length;
+  var words = wordCount(m), dur = m.durationSec || 0;
+  if (!falas && !dur){ box.className = "coverage"; box.innerHTML = ""; return; }
+  var parts = [];
+  if (dur) parts.push("Áudio de <b>" + fmtTime(dur) + "</b>");
+  parts.push("<b>" + falas + "</b> " + (falas === 1 ? "fala" : "falas"));
+  parts.push("<b>" + words + "</b> " + (words === 1 ? "palavra" : "palavras"));
+  var warn = "";
+  if (dur >= 45 && falas){
+    var wpm = Math.round(words / (dur / 60));
+    parts.push("≈<b>" + wpm + "</b> palavras/min");
+    if (wpm < 80)
+      warn = '<br><span class="warn-txt">Densidade baixa</span> para conversa contínua (referência: 120–160 palavras/min). ' +
+        "Pode faltar trecho na transcrição — confira principalmente o fim; se faltar, transcreva de novo na aba IA.";
+  } else if (dur && !falas){
+    warn = "<br>Áudio salvo, ainda sem transcrição — toque em “Transcrever com IA” na aba IA.";
+  }
+  box.className = "coverage show" + (warn && dur >= 45 && falas ? " warn" : "");
+  box.innerHTML = parts.join(" · ") + warn;
 }
 function renderHeader(){
   var m = cur();
@@ -873,6 +908,7 @@ function renderSegments(){
   Array.prototype.forEach.call(box.querySelectorAll("[data-cancel]"), function(b){
     b.addEventListener("click", function(){ editingSeg = -1; renderSegments(); });
   });
+  renderTranscriptCoverage();
   renderSpeakerTools();
 }
 function addSegment(speaker, text, t, marker){
@@ -1272,7 +1308,13 @@ function transcribeWithAI(){
     toast("Falta a chave de API da " + prov.label + ".");
     return;
   }
-  if (model.gemini){ transcribeWithGemini(m, prov, model, key); return; }
+  if (model.gemini){
+    /* áudio longo: trechos com sobreposição evitam que o modelo pule o meio/fim */
+    if ((m.durationSec || 0) > 480 && (window.AudioContext || window.webkitAudioContext))
+      transcribeWithGeminiChunked(m, prov, model, key);
+    else transcribeWithGemini(m, prov, model, key);
+    return;
+  }
   if (aiSettings.provider === "openai" && m.audioBlob.size > 25*1024*1024){
     setAIError("Este arquivo tem " + fmtBytes(m.audioBlob.size) + " e a OpenAI aceita no máximo 25 MB por envio. " +
       "Use a Groq (limite maior no plano pago), comprima o áudio ou divida em partes menores.");
@@ -1292,8 +1334,8 @@ function transcribeWithAI(){
     form.append("response_format", "verbose_json");
     form.append("timestamp_granularities[]", "segment");
     form.append("temperature", "0");
-    if (m.participants.length)
-      form.append("prompt", "Reunião com " + m.participants.join(", ") + ".");
+    form.append("prompt", "Transcrição integral, palavra por palavra, sem resumir nem omitir falas curtas, interrupções e risadas." +
+      (m.participants.length ? " Participantes: " + m.participants.join(", ") + "." : ""));
   }
 
   var xhr = new XMLHttpRequest();
@@ -1380,20 +1422,30 @@ function geminiMime(m){
   if (type === "audio/x-wav") type = "audio/wav";
   return type;
 }
-function geminiPrompt(m){
+function geminiPrompt(m, chunk){
   var langName = ({ "pt-BR":"português brasileiro", "en-US":"inglês", "es-ES":"espanhol" })[$("mLang").value] || "português brasileiro";
-  return "Transcreva fielmente o áudio desta reunião em " + langName + ".\n" +
-    "Regras:\n" +
+  var dur = chunk ? chunk.dur : (m.durationSec || 0);
+  return "Transcreva INTEGRALMENTE, palavra por palavra, todo o áudio desta conversa em " + langName + ".\n" +
+    "Esta é uma transcrição literal e exaustiva, NÃO um resumo: o pior erro possível é omitir, encurtar ou pular qualquer trecho falado.\n" +
+    "Regras obrigatórias:\n" +
+    "- Cubra o áudio do primeiro ao último segundo" + (dur ? " (duração aproximada: " + Math.round(dur) + " segundos)" : "") +
+    ", sem parar antes do fim e sem saltar trechos que pareçam irrelevantes, repetitivos ou informais. Conversa fiada, curiosidades e brincadeiras também são transcritas.\n" +
+    "- Transcreva exatamente o que foi dito, com pontuação. NÃO resuma, NÃO parafraseie, NÃO corrija o conteúdo, NÃO comente e NÃO invente falas que não existam.\n" +
+    "- Inclua TODAS as falas, inclusive as curtas: \"é\", \"aham\", \"não\", \"é mesmo?\", perguntas de uma palavra, confirmações e interjeições. Nenhuma fala é curta demais para entrar.\n" +
+    "- Inclua interrupções e falas sobrepostas: quando alguém corta ou fala por cima do outro, crie um segmento separado para essa fala, mesmo que parcial.\n" +
+    "- Risadas audíveis viram um segmento com o texto [risos] no falante correspondente (ou junto da fala, se forem do próprio falante).\n" +
     "- Separe por falante usando exatamente os rótulos \"Falante 1\", \"Falante 2\", \"Falante 3\" etc., " +
     "mantendo o mesmo número para a mesma voz do início ao fim.\n" +
     (m.participants.length
-      ? "- Participantes conhecidos (use estes nomes na grafia, mas mantenha os rótulos Falante N): " + m.participants.join(", ") + ".\n"
+      ? "- Participantes conhecidos (use estes nomes na grafia quando forem citados, mas mantenha os rótulos Falante N): " + m.participants.join(", ") + ".\n"
       : "") +
-    "- Um segmento por turno de fala (ou por grupo curto de frases do mesmo falante).\n" +
-    "- start = segundo em que o trecho começa, contado do início do áudio.\n" +
-    "- Transcreva o que foi dito, com pontuação; não resuma, não comente e não invente falas.\n" +
-    "- Trecho incompreensível: escreva [inaudível].\n" +
-    "- Se não houver fala, devolva a lista de segmentos vazia.";
+    "- Um segmento por turno de fala, curto: no máximo 2 frases ou cerca de 15 segundos por segmento. Se a mesma pessoa falar por mais tempo, divida em segmentos seguidos do mesmo falante.\n" +
+    "- start = segundo em que o trecho começa, contado do início " + (chunk ? "deste trecho de áudio" : "do áudio") +
+    ", em ordem crescente e o mais preciso possível.\n" +
+    "- Nomes próprios, termos técnicos, números e valores: transcreva como foram ditos, sem trocar por sinônimos.\n" +
+    "- Trecho realmente incompreensível: escreva [inaudível] naquele ponto e continue transcrevendo o resto — nunca abandone o restante do áudio por causa de um trecho ruim.\n" +
+    "- Antes de responder, confira a cobertura: os segmentos precisam ir do início ao fim do áudio, sem buracos de vários segundos com fala omitida. Se faltar algum trecho, inclua-o.\n" +
+    "- Se não houver fala nenhuma, devolva a lista de segmentos vazia.";
 }
 function geminiErrorText(prov, status, data, raw){
   var err = data && data.error ? data.error : null;
@@ -1410,6 +1462,234 @@ function geminiErrorText(prov, status, data, raw){
     : status === 400 ? "\nConfira o formato do áudio (webm, mp3, m4a, ogg, wav, flac) e tente de novo."
     : "";
   return "Erro da API " + prov.label + " (HTTP " + status + "): " + detail + hint;
+}
+function geminiTranscriptionBody(promptText, audioPart){
+  return {
+    contents: [{ parts: [{ text: promptText }, audioPart] }],
+    generationConfig: {
+      temperature: 0,
+      maxOutputTokens: 65536,
+      responseMimeType: "application/json",
+      responseSchema: {
+        type: "OBJECT",
+        properties: {
+          segments: {
+            type: "ARRAY",
+            items: {
+              type: "OBJECT",
+              properties: {
+                start: { type: "NUMBER" },
+                speaker: { type: "STRING" },
+                text: { type: "STRING" }
+              },
+              required: ["start", "speaker", "text"]
+            }
+          }
+        },
+        required: ["segments"]
+      }
+    }
+  };
+}
+/* ----- áudio longo no Gemini: trechos de 3 min com 12 s de sobreposição.
+   Um envio só tende a resumir/pular trechos em conversas longas; em pedaços,
+   cada chamada cobre o seu intervalo inteiro e a sobreposição costura as junções. ----- */
+function wavChunkBlob(buffer, startSec, endSec){
+  var sr = 16000;
+  var frames = Math.max(1, Math.floor((endSec - startSec) * sr));
+  var chans = [];
+  for (var c = 0; c < buffer.numberOfChannels; c++) chans.push(buffer.getChannelData(c));
+  var pcm = new Int16Array(frames);
+  for (var i = 0; i < frames; i++){
+    var pos = (startSec + i / sr) * buffer.sampleRate;
+    var idx = Math.floor(pos), frac = pos - idx, sum = 0;
+    for (var k = 0; k < chans.length; k++){
+      var a = chans[k][Math.min(idx, chans[k].length - 1)] || 0;
+      var b = chans[k][Math.min(idx + 1, chans[k].length - 1)] || 0;
+      sum += a + (b - a) * frac;
+    }
+    var v = Math.max(-1, Math.min(1, sum / chans.length));
+    pcm[i] = Math.round(v * 32767);
+  }
+  var bytes = 44 + frames * 2;
+  var view = new DataView(new ArrayBuffer(bytes));
+  function wstr(off, s){ for (var j = 0; j < s.length; j++) view.setUint8(off + j, s.charCodeAt(j)); }
+  wstr(0, "RIFF"); view.setUint32(4, bytes - 8, true); wstr(8, "WAVEfmt ");
+  view.setUint32(16, 16, true); view.setUint16(20, 1, true); view.setUint16(22, 1, true);
+  view.setUint32(24, sr, true); view.setUint32(28, sr * 2, true);
+  view.setUint16(32, 2, true); view.setUint16(34, 16, true);
+  wstr(36, "data"); view.setUint32(40, frames * 2, true);
+  for (var n = 0; n < frames; n++) view.setInt16(44 + n * 2, pcm[n], true);
+  return new Blob([view.buffer], { type: "audio/wav" });
+}
+function normSegText(t){
+  return String(t || "").toLowerCase().normalize("NFD").replace(/[\u0300-\u036f]/g, "")
+    .replace(/[^a-z0-9 ]+/g, " ").replace(/\s+/g, " ").trim();
+}
+/* junta os trechos: desloca os tempos e descarta duplicatas da sobreposição */
+function mergeChunkSegments(chunks, overlapSec){
+  var accepted = [];
+  chunks.forEach(function(chunk, ci){
+    (chunk.segments || []).forEach(function(s){
+      var text = String(s.text || "").trim();
+      if (!text) return;
+      var t = chunk.offset + (typeof s.start === "number" ? s.start : 0);
+      if (ci > 0 && t < chunk.offset + overlapSec){
+        var norm = normSegText(text);
+        var dup = accepted.some(function(a){
+          if (Math.abs(a.start - t) > 18) return false;
+          var an = normSegText(a.text);
+          return an === norm ||
+            (norm.length >= 14 && an.indexOf(norm) >= 0) ||
+            (an.length >= 14 && norm.indexOf(an) >= 0);
+        });
+        if (dup) return;
+      }
+      accepted.push({ start: t, speaker: s.speaker || "Falante 1", text: text });
+    });
+  });
+  return accepted.sort(function(a, b){ return a.start - b.start; });
+}
+function transcribeWithGeminiChunked(m, prov, model, key){
+  var controller = (window.AbortController) ? new AbortController() : null;
+  aiJob.abort = controller; aiJob.phase = "Preparando o áudio longo…"; aiJob.lastPct = null;
+  aiJob.startedAt = Date.now();
+  $("btnTranscribeAI").disabled = true;
+  $("btnCancelAI").hidden = false;
+  aiJob.timer = setInterval(function(){ setAIProgress(aiJob.phase, aiJob.lastPct); }, 500);
+  setAIProgress(aiJob.phase, null);
+  function finish(){
+    clearInterval(aiJob.timer);
+    aiJob.abort = null; aiJob.xhr = null; aiJob.phase = null; aiJob.lastPct = null;
+    $("btnTranscribeAI").disabled = false;
+    $("btnCancelAI").hidden = true;
+    setAIProgress(null);
+  }
+  function fail(msg, toastMsg){
+    finish(); setAIError(msg);
+    toast(toastMsg || "A transcrição com Gemini falhou. Veja o erro exato no painel.");
+  }
+  function readArrayBuffer(blob){
+    if (blob.arrayBuffer) return blob.arrayBuffer();
+    return new Promise(function(resolve, reject){
+      var r = new FileReader();
+      r.onload = function(){ resolve(r.result); };
+      r.onerror = function(){ reject(new Error("Não consegui ler o arquivo de áudio neste aparelho.")); };
+      r.readAsArrayBuffer(blob);
+    });
+  }
+  function blobToBase64(blob){
+    return new Promise(function(resolve, reject){
+      var r = new FileReader();
+      r.onload = function(){ var s = String(r.result || ""); resolve(s.slice(s.indexOf(",") + 1)); };
+      r.onerror = function(){ reject(new Error("Não consegui preparar um trecho do áudio.")); };
+      r.readAsDataURL(blob);
+    });
+  }
+  function decodeAudio(){
+    return readArrayBuffer(m.audioBlob).then(function(buf){
+      var AC = window.AudioContext || window.webkitAudioContext;
+      var ctx = new AC();
+      return new Promise(function(resolve, reject){
+        var p = ctx.decodeAudioData(buf, resolve, reject);
+        if (p && p.then) p.then(resolve, reject);
+      }).then(function(decoded){
+        if (ctx.close) ctx.close();
+        return decoded;
+      }, function(err){
+        if (ctx.close) ctx.close();
+        throw err;
+      });
+    });
+  }
+  var WIN = 180, OVERLAP = 12, STEP = WIN - OVERLAP;
+  var applied = false;
+  decodeAudio().then(function(buffer){
+    var dur = buffer.duration;
+    if (!dur || dur <= 480){
+      /* duração real menor que a estimada: envio único cobre melhor */
+      finish();
+      transcribeWithGemini(m, prov, model, key);
+      return null;
+    }
+    var starts = [];
+    for (var s = 0; s < dur; s += STEP){
+      starts.push(s);
+      if (dur - (s + STEP) < 30) break;
+    }
+    var chunks = [], truncated = false;
+    var chain = Promise.resolve();
+    starts.forEach(function(start, i){
+      chain = chain.then(function(){
+        if (controller && controller.signal.aborted) throw { aborted: true };
+        var end = Math.min(dur, start + WIN);
+        aiJob.phase = "Transcrevendo trecho " + (i + 1) + " de " + starts.length +
+          " (" + fmtTime(start) + "–" + fmtTime(end) + ") no Gemini…";
+        aiJob.lastPct = null; setAIProgress(aiJob.phase, null);
+        return blobToBase64(wavChunkBlob(buffer, start, end)).then(function(b64){
+          var body = geminiTranscriptionBody(
+            geminiPrompt(m, { dur: end - start }),
+            { inlineData: { mimeType: "audio/wav", data: b64 } });
+          var opts = {
+            method: "POST",
+            headers: { "Content-Type": "application/json", "x-goog-api-key": key },
+            body: JSON.stringify(body)
+          };
+          if (controller) opts.signal = controller.signal;
+          return fetch(prov.endpoint + "/models/" + model.id + ":generateContent", opts);
+        }).then(function(res){
+          return res.text().then(function(raw){
+            var data = null;
+            try { data = JSON.parse(raw); } catch (e) { /* tratado abaixo */ }
+            if (!res.ok) throw { status: res.status, data: data, raw: raw };
+            if (!data) throw { status: res.status, data: null, raw: raw };
+            return data;
+          });
+        }).then(function(data){
+          if (data.promptFeedback && data.promptFeedback.blockReason)
+            throw { blocked: data.promptFeedback.blockReason };
+          var cand = data.candidates && data.candidates[0];
+          if (cand && cand.finishReason === "MAX_TOKENS") truncated = true;
+          var text = "";
+          if (cand && cand.content && cand.content.parts)
+            text = cand.content.parts.map(function(p){ return p.text || ""; }).join("");
+          var parsed = null;
+          try { parsed = JSON.parse(text); } catch (e) { /* formato em linhas abaixo */ }
+          var segs = parsed && Array.isArray(parsed.segments) ? parsed.segments : parseGeminiLines(text);
+          chunks.push({ offset: start, segments: segs });
+        });
+      });
+    });
+    return chain.then(function(){
+      var secs = Math.max(1, Math.round((Date.now() - aiJob.startedAt) / 1000));
+      var merged = mergeChunkSegments(chunks, OVERLAP);
+      finish();
+      var note = " <b>Áudio longo:</b> transcrito em " + starts.length +
+        " trechos com sobreposição para não pular partes — confira os falantes nas junções entre trechos." +
+        (truncated ? " <b>Atenção:</b> um trecho atingiu o limite de saída e pode estar incompleto." : "");
+      applied = true;
+      applyAITranscription({ segments: merged, duration: dur }, prov, model, secs, note);
+    });
+  }).catch(function(err){
+    if (err && (err.aborted || err.name === "AbortError")){
+      fail("Envio cancelado. O áudio continua salvo — toque em “Transcrever com IA” para tentar de novo.",
+           "Transcrição com IA cancelada.");
+    } else if (err && err.blocked){
+      fail("O Gemini bloqueou o processamento deste áudio (motivo: " + err.blocked + "). Tente outro provedor acima.",
+           "O Gemini bloqueou este áudio. Veja o painel de IA.");
+    } else if (err && typeof err.status === "number" && err.status > 0){
+      fail(geminiErrorText(prov, err.status, err.data, err.raw),
+           "A API Gemini recusou a transcrição (HTTP " + err.status + "). Veja o erro exato no painel.");
+    } else if (!applied && !(err && err.status)){
+      /* decodificar/cortar falhou neste aparelho: volta ao envio único */
+      finish();
+      transcribeWithGemini(m, prov, model, key);
+    } else {
+      fail("Falha ao falar com a API Gemini (" + prov.endpoint + "): " +
+           ((err && err.message) || "erro de rede") +
+           ". Confira a internet do aparelho e tente de novo — o áudio continua salvo.");
+    }
+  });
 }
 function transcribeWithGemini(m, prov, model, key){
   var mime = geminiMime(m);
@@ -1541,32 +1821,7 @@ function transcribeWithGemini(m, prov, model, key){
   }
 
   audioPartPromise.then(function(audioPart){
-    var body = {
-      contents: [{ parts: [{ text: geminiPrompt(m) }, audioPart] }],
-      generationConfig: {
-        temperature: 0.1,
-        maxOutputTokens: 65536,
-        responseMimeType: "application/json",
-        responseSchema: {
-          type: "OBJECT",
-          properties: {
-            segments: {
-              type: "ARRAY",
-              items: {
-                type: "OBJECT",
-                properties: {
-                  start: { type: "NUMBER" },
-                  speaker: { type: "STRING" },
-                  text: { type: "STRING" }
-                },
-                required: ["start", "speaker", "text"]
-              }
-            }
-          },
-          required: ["segments"]
-        }
-      }
-    };
+    var body = geminiTranscriptionBody(geminiPrompt(m), audioPart);
     return fetchJson(prov.endpoint + "/models/" + model.id + ":generateContent", {
       method: "POST",
       headers: { "Content-Type": "application/json" },
@@ -2040,25 +2295,31 @@ function summaryTranscriptText(m){
    rende resumo desenvolvido; conversa longa rende resumo longo, sem achatar */
 function summaryScale(m){
   var words = wordCount(m);
+  /* as faixas são piso típico, nunca teto: assunto distinto a mais = tópico a mais */
   if (words <= 220) return { words: words, maxTokens: 8192,
-    overview: "3 a 5 frases (cerca de 70 a 120 palavras)",
-    topics: "2 a 4 tópicos, se a conversa tiver assuntos distintos (não force divisão artificial)",
-    bullets: "2 a 3 bullets por tópico", total: "280 a 500 palavras" };
+    overview: "3 a 5 frases (cerca de 80 a 130 palavras)",
+    topics: "um tópico para cada assunto distinto da conversa — tipicamente 3 a 5 mesmo numa conversa curta, e mais se houver mais assuntos (sem teto; só não force divisão artificial de um assunto só)",
+    bullets: "2 a 3 bullets por tópico", total: "350 a 650 palavras" };
   if (words <= 600) return { words: words, maxTokens: 12288,
-    overview: "4 a 6 frases (cerca de 110 a 170 palavras)",
-    topics: "3 a 5 tópicos", bullets: "2 a 3 bullets por tópico", total: "500 a 900 palavras" };
+    overview: "4 a 6 frases (cerca de 110 a 180 palavras)",
+    topics: "um tópico para cada assunto distinto — tipicamente 4 a 6, sem teto se houver mais assuntos",
+    bullets: "2 a 4 bullets por tópico", total: "600 a 1.000 palavras" };
   if (words <= 1500) return { words: words, maxTokens: 16384,
     overview: "cerca de 150 a 220 palavras, em um parágrafo denso ou dois curtos",
-    topics: "4 a 7 tópicos", bullets: "2 a 4 bullets por tópico", total: "900 a 1.400 palavras" };
+    topics: "um tópico para cada assunto distinto — tipicamente 5 a 8, sem teto se houver mais assuntos",
+    bullets: "2 a 4 bullets por tópico", total: "1.000 a 1.600 palavras" };
   if (words <= 3500) return { words: words, maxTokens: 24576,
     overview: "cerca de 180 a 260 palavras, em um parágrafo denso ou dois curtos",
-    topics: "5 a 8 tópicos", bullets: "3 a 4 bullets por tópico", total: "1.300 a 2.000 palavras" };
+    topics: "um tópico para cada assunto distinto — tipicamente 6 a 9, sem teto se houver mais assuntos",
+    bullets: "3 a 4 bullets por tópico", total: "1.500 a 2.300 palavras" };
   if (words <= 8000) return { words: words, maxTokens: 32768,
     overview: "cerca de 220 a 320 palavras, em dois parágrafos",
-    topics: "7 a 10 tópicos", bullets: "3 a 4 bullets por tópico", total: "1.900 a 3.000 palavras" };
+    topics: "um tópico para cada assunto distinto — tipicamente 8 a 12, sem teto se houver mais assuntos",
+    bullets: "3 a 4 bullets por tópico", total: "2.200 a 3.400 palavras" };
   return { words: words, maxTokens: 49152,
     overview: "cerca de 250 a 380 palavras, em dois parágrafos",
-    topics: "9 a 14 tópicos", bullets: "3 a 5 bullets por tópico", total: "2.800 a 4.200 palavras" };
+    topics: "um tópico para cada assunto distinto — tipicamente 10 a 14, sem teto se houver mais assuntos",
+    bullets: "3 a 5 bullets por tópico", total: "3.200 a 4.800 palavras" };
 }
 function summaryPrompt(m){
   var scale = summaryScale(m);
@@ -2069,7 +2330,8 @@ function summaryPrompt(m){
       (m.durationSec ? " (" + fmtTime(m.durationSec) + " de conversa)" : "") +
       ". Meta de extensão: overview + topics somando aproximadamente " + scale.total +
       ". Só fique abaixo disso se a transcrição realmente não tiver conteúdo para tanto — e nunca invente conteúdo para atingir a meta.\n" +
-    "- Cobertura completa: antes de escrever, percorra a transcrição inteira, do início ao fim, e garanta que NENHUM assunto relevante fique de fora — inclusive desvios do tema principal, exemplos, comparações, curiosidades e brincadeiras que revelem uma posição ou mudem o tom da conversa. Se um assunto foi mencionado e desenvolvido, ele entra; só consolide o que foi repetido.\n" +
+    "- Cobertura EXAUSTIVA, em três passos internos (não mostre os passos, só o resultado): (1) percorra a transcrição segmento a segmento, do início ao fim, e monte um inventário mental de TODOS os assuntos que aparecem, na ordem — incluindo desvios do tema principal, exemplos, comparações com outras obras/produtos/situações, curiosidades, perguntas sem resposta e brincadeiras que revelem uma posição ou mudem o tom; (2) agrupe o inventário em tópicos, um por assunto distinto, sem fundir assuntos diferentes num tópico só para caber numa faixa de quantidade; (3) antes de responder, audite: cada item do inventário precisa estar representado em algum tópico/bullet — se algum ficou de fora, acrescente o bullet ou tópico que falta. Assunto mencionado de passagem, mas com alguma elaboração, entra nem que seja como bullet dentro do tópico mais próximo; só consolide o que foi repetido sem acrescentar nada.\n" +
+    "- Não pare nos dois ou três assuntos mais óbvios: conversa curta costuma ter 3 a 5 assuntos distintos, e perder os assuntos do meio/fim da conversa é o erro mais comum e mais grave aqui. Confira especialmente o terço final da transcrição.\n" +
     "- Registre o grau de certeza de cada afirmação: o que foi afirmado com segurança, o que foi suposição ou especulação, o que foi dito em tom de brincadeira, o que foi questionado e não respondido, e o que ninguém soube esclarecer. Não transforme especulação nem brincadeira em fato, e não conclua por conta própria o que a conversa deixou em aberto.\n" +
     "- Atribua as posições aos falantes: quem propôs, quem defendeu, quem duvidou, quem discordou, quem concordou e quem corrigiu o outro. Use os nomes/rótulos exatamente como aparecem na transcrição.\n\n" +
     "Regras obrigatórias:\n" +
@@ -2077,7 +2339,7 @@ function summaryPrompt(m){
     "- Não invente nada: só afirme o que foi dito. Se algo não foi decidido ou não ficou claro, diga isso explicitamente no próprio bullet e, quando for uma pendência relevante, também em openPoints.\n" +
     "- Preserve números, valores, percentuais, prazos, datas, nomes de pessoas, empresas e produtos exatamente como citados — inclusive quando os próprios falantes divergem sobre um número (registre as versões e quem disse cada uma).\n" +
     "- title: título curto e específico da conversa (3 a 8 palavras, frase nominal, sem ponto final e sem começar com \"Reunião sobre\" ou \"Reunião de\"). Nomeie o assunto concreto discutido, não o formato do encontro.\n" +
-    "- overview: visão geral densa, " + scale.overview + ". Cubra os fios principais da conversa (não um assunto só), o tom dela quando isso importar (formal, informal, especulativo, bem-humorado) e, explicitamente, o grau de conclusão: se houve decisão final claramente registrada, qual foi; se não houve, diga com todas as letras que as afirmações permaneceram especulativas, em aberto ou sem conclusão definitiva — não deixe isso implícito.\n" +
+    "- overview: visão geral densa, " + scale.overview + ". Cubra TODOS os fios principais da conversa — cada tópico que você listar depois precisa ser ao menos mencionado aqui, não só o primeiro assunto —, o tom dela quando isso importar (formal, informal, especulativo, bem-humorado) e, explicitamente, o grau de conclusão: se houve decisão final claramente registrada, qual foi; se não houve, diga com todas as letras que as afirmações permaneceram especulativas, em aberto ou sem conclusão definitiva — não deixe isso implícito.\n" +
     "- topics: os principais tópicos, " + scale.topics + ", na ordem em que os assuntos aparecem ou por importância. Cada tópico tem title = subtítulo temático curto e específico (nomeie o assunto, não genéricos como \"Discussão geral\" ou \"Outros pontos\") e bullets = " + scale.bullets + ".\n" +
     "- Cada bullet é um parágrafo curto desenvolvido (lead + detail somando cerca de 45 a 90 palavras), nunca uma frase solta. Ele tem três partes: lead = a frase-tese do item, uma afirmação completa e autossuficiente (é o trecho exibido em negrito, então ela sozinha já diz o essencial); detail = o desenvolvimento, em 2 a 4 frases, com o contexto, os exemplos e números citados, quem mais se manifestou sobre aquilo (dúvida, concordância, contestação, correção), as ressalvas e o que ficou indefinido ou sem resposta; speaker = o rótulo exato do falante principal daquele item (copie o nome como aparece na transcrição, sem \"@\"), ou \"\" se não houver um falante específico.\n" +
     "- Quando speaker estiver preenchido, o detail começa como continuação da frase logo após a menção ao falante, com verbo no passado em minúscula, e continua com frases completas nomeando os outros falantes quando eles participam (ex.: lead \"A ausência de um prazo confirmado foi associada à dependência de outra área.\", speaker \"Falante 1\", detail \"supôs que a data só sairia depois da resposta do fornecedor, mas não apresentou nenhuma data fechada. Falante 2 questionou essa dependência e perguntou se havia um plano alternativo, e a conversa seguiu sem resolver a questão.\"). Não repita o nome do speaker no início do detail nem comece o detail com \"@\" — mas nomeie os demais falantes normalmente nas frases seguintes.\n" +
@@ -2086,7 +2348,8 @@ function summaryPrompt(m){
     "- decisions: só o que foi efetivamente decidido/combinado/aprovado, reformulado em frases completas com o contexto mínimo. Se nada foi decidido, lista vazia — não promova sugestão a decisão.\n" +
     "- openPoints: dúvidas relevantes, divergências não resolvidas, pendências e o que ficou para depois, em frases completas dizendo o que falta esclarecer e, se houver, quem ficou de responder. Não repita cada ressalva dos bullets: só o que continua em aberto de verdade. Se não houver, lista vazia.\n" +
     "- tasks: só compromissos e ações assumidos explicitamente. text = ação reformulada no infinitivo ou imperativo curto; owner = responsável apenas se citado ou se a pessoa assumiu a tarefa (use o nome/rótulo do falante); due = prazo apenas se citado, como foi dito (ex.: \"sexta-feira\", \"dia 20/01\"). Sem responsável ou prazo citados, use \"\". Não transforme discussão em tarefa.\n" +
-    "- keywords: até 8 temas centrais, em palavras ou expressões curtas.\n" +
+    "- keywords: até 8 temas centrais ESPECÍFICOS desta conversa (nomes, conceitos e assuntos concretos citados), em palavras ou expressões curtas. Nada de termos genéricos que serviriam para qualquer conversa (\"cinema\", \"filme\", \"reunião\", \"conversa\", \"discussão\").\n" +
+    "- Se a transcrição parecer truncada ou incompleta (termina no meio de uma frase/assunto, ou há saltos bruscos de assunto sem transição), não invente a parte que falta: registre em openPoints que a transcrição parece incompleta naquele ponto.\n" +
     "- Ignore só cumprimentos, despedidas e trechos [inaudível]. Conversa informal, curiosidades e brincadeiras que fazem parte do assunto NÃO são conversa fiada: entram no resumo com o tom registrado.\n\n" +
     "Reunião: " + (m.title || "(sem título)") + " · " + fmtDate(m.date) +
     (m.participants.length ? " · Participantes: " + m.participants.join(", ") : "") +
