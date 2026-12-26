@@ -195,7 +195,16 @@ details.paste textarea{width:100%;margin-top:12px;background:var(--bg2);border:1
 .add-seg input{background:var(--bg2);border:1px solid var(--line);border-radius:10px;padding:10px 13px;width:100%}
 
 /* ---------- summary ---------- */
-.sum-actions{display:flex;gap:8px;flex-wrap:wrap;margin-bottom:16px}
+.sum-actions{display:flex;gap:8px;flex-wrap:wrap;margin-bottom:12px}
+.sum-intro{color:var(--muted);font-size:.9rem;margin:0 0 14px}
+.sum-intro b{color:var(--ink)}
+.sum-source{font-size:.85rem;color:var(--muted);border:1px solid var(--line);background:var(--panel);
+  border-radius:10px;padding:9px 13px;margin-bottom:18px}
+.sum-source b{color:var(--gold)}
+.sum-overview{font-size:1.02rem;line-height:1.65;margin:0;overflow-wrap:anywhere}
+.topic{margin-bottom:14px}
+.topic .tt{font-weight:700;display:block;margin-bottom:2px}
+.topic p{margin:0;color:var(--muted);overflow-wrap:anywhere}
 .sum-block{margin-bottom:22px}
 .sum-block h3{margin:0 0 9px;font-size:.95rem;color:var(--gold);letter-spacing:.01em}
 .sum-block ul{margin:0;padding-left:20px}
@@ -486,11 +495,26 @@ input[type=file]{display:none}
 
         <!-- SUMMARY -->
         <section class="view" id="view-summary">
+          <p class="sum-intro"><b>Resumo com IA</b> lê a transcrição inteira e sintetiza o que foi discutido —
+            tópicos principais, decisões, pontos em aberto e tarefas — sem repetir as falas.
+            Usa o provedor e a chave já configurados na aba IA (a transcrição em texto é enviada a ele).
+            Sem chave, entra o resumo simples, gerado no aparelho a partir de trechos da transcrição.</p>
           <div class="sum-actions">
-            <button class="btn gold" id="btnSummary" type="button">Gerar resumo e tarefas</button>
+            <button class="btn gold" id="btnSummaryAI" type="button">
+              <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 3v3m0 12v3M5.6 5.6l2.1 2.1m8.6 8.6l2.1 2.1M3 12h3m12 0h3M5.6 18.4l2.1-2.1m8.6-8.6l2.1-2.1"/><circle cx="12" cy="12" r="3.2"/></svg>
+              Gerar resumo com IA
+            </button>
+            <button class="btn danger" id="btnCancelSummaryAI" type="button" hidden>Cancelar</button>
+            <button class="btn" id="btnSummary" type="button">Resumo simples (sem IA)</button>
             <button class="btn" id="btnCopySummary" type="button">Copiar resumo</button>
           </div>
-          <div id="summaryBox"></div>
+          <div class="progress" id="sumProgress" aria-live="polite">
+            <div class="track"><div class="fill" id="sumProgressFill"></div></div>
+            <div class="lbl" id="sumProgressLbl"></div>
+          </div>
+          <div class="ai-error" id="sumError" role="alert"></div>
+          <div class="ai-ok" id="sumOk" role="status"></div>
+          <div id="summaryBox" style="margin-top:16px"></div>
           <div class="export-row">
             <button class="btn" id="btnExportMd" type="button">
               <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 3v12m0 0l-4.5-4.5M12 15l4.5-4.5M4 20h16"/></svg>
@@ -545,7 +569,7 @@ input[type=file]{display:none}
   </div>
 
   <footer>
-    <span>Anotações de Reuniões · v1.3</span>
+    <span>Anotações de Reuniões · v1.4</span>
     <span id="speechNote"></span>
   </footer>
 </div>
@@ -911,7 +935,7 @@ function renderRecover(){
     '<h3>' + (empty ? "Áudio salvo, mas sem transcrição — dá para recuperar" : "Transcrever o áudio gravado") + '</h3>' +
     (empty
       ? '<p>A gravação guardou o áudio, mas o reconhecimento de voz do navegador não capturou falas desta vez. ' +
-        'O áudio não se perdeu: transcreva com IA (caminho 1) e depois gere o resumo normalmente.</p>'
+        'O áudio não se perdeu: transcreva com IA (caminho 1) — o resumo sintetizado com tópicos e decisões é gerado logo depois.</p>'
       : '<p>Use para transcrever de novo ou complementar o que faltou.</p>') +
     '<div class="path"><b class="t">1 · Transcrever com IA (recomendado)</b>' +
       '<p>Envia este áudio para o provedor escolhido na aba <b>IA</b> — Google Gemini ' +
@@ -1006,7 +1030,7 @@ function stopPlaybackTranscription(manual){
   renderRecover();
   if (added > 0){
     setPlaybackStatus("Pronto: " + added + (added===1?" trecho transcrito":" trechos transcritos") +
-      ". Confira os falantes acima e gere o resumo na aba Resumo.");
+      ". Confira os falantes acima e gere o resumo com IA na aba Resumo.");
     toast(added + (added===1?" trecho transcrito":" trechos transcritos") + " do áudio.");
   } else {
     setPlaybackStatus("Nenhuma fala foi captada reproduzindo o áudio" +
@@ -1030,6 +1054,7 @@ var AI_PROVIDERS = {
       "(Google AI Studio, com camada gratuita e sem cartão). <b>A assinatura Gemini Pro do app não inclui a API</b> — " +
       "a chave é separada, mas a camada gratuita costuma bastar para reuniões. As chaves clássicas começam com <b>AIza</b>.",
     privacyExtra: "Na camada gratuita do Gemini, o Google pode usar o conteúdo enviado para melhorar os produtos dele — para reunião sigilosa, prefira uma chave com faturamento ativo ou outro provedor. ",
+    summaryModel: null, /* usa o mesmo modelo de transcrição escolhido */
     models: [
       { id: "gemini-3.5-flash-lite", label: "gemini-3.5-flash-lite — recomendado, separa os falantes",
         usdPerHour: 0.07, rateLabel: "grátis na camada gratuita (pago ≈ US$ 0,07/hora)",
@@ -1044,6 +1069,8 @@ var AI_PROVIDERS = {
     keyHelp: "Crie a chave em <a href=\"https://console.groq.com/keys\" target=\"_blank\" rel=\"noopener\">console.groq.com/keys</a> " +
       "(conta gratuita, sem cartão; a chave começa com <b>gsk_</b> e só aparece uma vez). " +
       "No plano gratuito já dá para testar dentro dos limites de uso.",
+    summaryModel: "llama-3.3-70b-versatile",
+    summaryEndpoint: "https://api.groq.com/openai/v1/chat/completions",
     models: [
       { id: "whisper-large-v3", label: "whisper-large-v3 — melhor precisão (recomendado)",
         usdPerHour: 0.111, rateLabel: "US$ 0,111 por hora de áudio", diarize: false, minBillSec: 10 },
@@ -1058,6 +1085,8 @@ var AI_PROVIDERS = {
     keyUrl: "https://platform.openai.com/api-keys",
     keyHelp: "Crie a chave em <a href=\"https://platform.openai.com/api-keys\" target=\"_blank\" rel=\"noopener\">platform.openai.com/api-keys</a> " +
       "(a chave começa com <b>sk-</b>; a API é cobrada à parte do ChatGPT e precisa de créditos na conta).",
+    summaryModel: "gpt-4o-mini",
+    summaryEndpoint: "https://api.openai.com/v1/chat/completions",
     models: [
       { id: "gpt-4o-transcribe-diarize", label: "gpt-4o-transcribe-diarize — identifica quem fala",
         usdPerHour: 0.36, rateLabel: "US$ 0,006 por minuto de áudio", diarize: true, minBillSec: 0 },
@@ -1648,7 +1677,6 @@ function applyAITranscription(data, prov, model, secs, note){
   var speakers = {};
   segs.forEach(function(s){ speakers[s.speaker] = 1; });
   var nSpeakers = Object.keys(speakers).length;
-  var summarized = generateSummary(true);
   setAIOk("<b>Transcrição pronta:</b> " + segs.length + (segs.length === 1 ? " trecho" : " trechos") +
     (nSpeakers > 1 ? " de " + nSpeakers + " falantes identificados" : "") +
     " via " + esc(prov.label) + " · " + esc(model.id) + " em " + secs + "s" +
@@ -1657,16 +1685,20 @@ function applyAITranscription(data, prov, model, secs, note){
     (model.diarize
       ? "Renomeie cada falante de uma vez na aba Transcrição (ex.: Falante 1 → Renan)."
       : "Confira os trechos e troque o falante de cada um na aba Transcrição — a tesoura divide um trecho em frases.") +
-    (summarized ? " Resumo e tarefas já foram gerados." : "") + (note || ""));
+    " Gerando agora o <b>resumo com IA</b> (tópicos, decisões e tarefas) — veja na aba Resumo." + (note || ""));
   switchTab("transcript");
-  toast("Transcrição com IA pronta: " + segs.length + (segs.length === 1 ? " trecho" : " trechos") + ".");
+  toast("Transcrição com IA pronta: " + segs.length + (segs.length === 1 ? " trecho" : " trechos") +
+    ". Gerando o resumo com IA…");
+  /* o áudio já foi ao provedor: sintetizar a transcrição com a mesma chave,
+     em vez do resumo simples que só repete falas */
+  generateSummaryAI({ meeting: m, auto: true });
 }
 
 /* ================= render: tasks ================= */
 function renderTasks(){
   var m = cur(), box = $("taskList");
   if (!m.tasks.length){
-    box.innerHTML = '<div class="empty">Nenhuma tarefa ainda.<br>Gere o resumo para extrair tarefas da transcrição, ou adicione manualmente abaixo.</div>';
+    box.innerHTML = '<div class="empty">Nenhuma tarefa ainda.<br>Gere o resumo com IA para extrair tarefas da transcrição, ou adicione manualmente abaixo.</div>';
   } else {
     box.innerHTML = m.tasks.map(function(t,i){
       var meta = [];
@@ -1807,15 +1839,20 @@ function analyze(m){
 function renderSummary(){
   var m = cur(), box = $("summaryBox"), s = m.summary;
   if (!s){
+    if (summaryJob.active && summaryJob.meetingId === m.id){
+      box.innerHTML = '<div class="empty">Gerando o resumo com IA a partir da transcrição…<br>' +
+        'Tópicos principais, decisões, pontos em aberto e tarefas aparecem aqui em instantes.</div>';
+      return;
+    }
     if (!m.segments.length && m.audioUrl){
       box.innerHTML = '<div class="empty">Ainda não há transcrição para resumir — mas o áudio desta reunião está salvo.<br>' +
         'Toque em <b>Transcrever com IA</b> na aba IA (Gemini, Groq ou OpenAI), ou use a recuperação na aba Transcrição. ' +
-        'Depois volte aqui e gere o resumo.<br><br>' +
+        'O resumo com IA é gerado logo depois da transcrição.<br><br>' +
         '<button class="btn small gold" type="button" data-goto="ai">Ir para a aba IA</button></div>';
     } else if (!m.segments.length){
-      box.innerHTML = '<div class="empty">Nenhum resumo ainda.<br>Grave uma reunião ou cole uma transcrição na aba Transcrição, depois toque em “Gerar resumo e tarefas”.</div>';
+      box.innerHTML = '<div class="empty">Nenhum resumo ainda.<br>Grave uma reunião ou cole uma transcrição na aba Transcrição, depois toque em “Gerar resumo com IA”.</div>';
     } else {
-      box.innerHTML = '<div class="empty">Nenhum resumo ainda.<br>Com a transcrição pronta, toque em “Gerar resumo e tarefas”.</div>';
+      box.innerHTML = '<div class="empty">Nenhum resumo ainda.<br>Com a transcrição pronta, toque em <b>“Gerar resumo com IA”</b> para ver tópicos, decisões e tarefas sintetizados.</div>';
     }
     Array.prototype.forEach.call(box.querySelectorAll("[data-goto]"), function(b){
       b.addEventListener("click", function(){ switchTab(b.getAttribute("data-goto")); });
@@ -1823,50 +1860,396 @@ function renderSummary(){
     return;
   }
   function list(items){
+    items = items || [];
     if (!items.length) return '<p class="hint">Nada identificado neste item.</p>';
     return '<ul>' + items.map(function(x){
-      return '<li>'+esc(cleanTaskText(x.text))+
-        ' <span class="ref">'+(x.t!=null ? "["+fmtTime(x.t)+"] " : "")+esc(x.speaker)+'</span></li>';
+      var text = typeof x === "string" ? x : x.text;
+      var ref = "";
+      if (x && typeof x === "object" && (x.t != null || x.speaker))
+        ref = ' <span class="ref">' + (x.t != null ? "[" + fmtTime(x.t) + "] " : "") + esc(x.speaker || "") + '</span>';
+      return '<li>' + esc(cleanTaskText(text)) + ref + '</li>';
     }).join("") + '</ul>';
   }
-  var totalWords = Object.keys(s.share).reduce(function(n,k){ return n+s.share[k]; },0) || 1;
-  var shareHtml = Object.keys(s.share).sort(function(a,b){ return s.share[b]-s.share[a]; }).map(function(k){
-    var pct = Math.round(s.share[k]/totalWords*100);
-    return '<div class="share-bar"><span>'+esc(k)+'</span><span class="track"><span class="fill" style="display:block;width:'+pct+'%"></span></span><span class="pct">'+pct+'%</span></div>';
+  var share = s.share || {};
+  var totalWords = Object.keys(share).reduce(function(n,k){ return n + share[k]; }, 0) || 1;
+  var shareHtml = Object.keys(share).sort(function(a,b){ return share[b] - share[a]; }).map(function(k){
+    var pct = Math.round(share[k] / totalWords * 100);
+    return '<div class="share-bar"><span>' + esc(k) + '</span><span class="track"><span class="fill" style="display:block;width:' + pct + '%"></span></span><span class="pct">' + pct + '%</span></div>';
   }).join("");
+
+  var isAI = s.source === "ia";
+  var sourceHtml = '<div class="sum-source">' + (isAI
+    ? '<b>Resumo gerado com IA</b> · ' + esc(s.providerLabel || "") +
+      (s.modelId ? ' · ' + esc(s.modelId) : '') +
+      ' — sintetizado a partir da transcrição, sem repetir as falas.'
+    : '<b>Resumo simples</b>, gerado neste aparelho a partir de trechos da transcrição. ' +
+      'Para tópicos e decisões sintetizados, toque em “Gerar resumo com IA”.') + '</div>';
+
+  var mainHtml = "";
+  if (s.overview)
+    mainHtml += '<div class="sum-block"><h3>Visão geral</h3><p class="sum-overview">' + esc(s.overview) + '</p></div>';
+  if (s.topics && s.topics.length){
+    mainHtml += '<div class="sum-block"><h3>Tópicos principais</h3>' + s.topics.map(function(t){
+      return '<div class="topic"><span class="tt">' + esc(t.title) + '</span>' +
+        (t.detail ? '<p>' + esc(t.detail) + '</p>' : '') + '</div>';
+    }).join("") + '</div>';
+  } else if (s.highlights && s.highlights.length){
+    mainHtml += '<div class="sum-block"><h3>Pontos principais</h3>' + list(s.highlights) + '</div>';
+  }
 
   box.innerHTML =
     (m.summaryStale ? '<div class="stale-note">A transcrição ou os falantes mudaram depois que este resumo foi gerado. ' +
-      'Toque em “Gerar resumo e tarefas” para atualizar.</div>' : '') +
-    '<div class="sum-block"><h3>Pontos principais</h3>'+list(s.highlights)+'</div>' +
-    '<div class="sum-block"><h3>Decisões</h3>'+list(s.decisions)+'</div>' +
-    '<div class="sum-block"><h3>Pontos em aberto</h3>'+list(s.open)+'</div>' +
-    (s.keywords.length ? '<div class="sum-block"><h3>Temas mais citados</h3><div class="kw">'+
-      s.keywords.map(function(k){ return '<span class="tag">'+esc(k)+'</span>'; }).join("")+'</div></div>' : '') +
-    (shareHtml ? '<div class="sum-block"><h3>Tempo de fala (por palavras)</h3>'+shareHtml+'</div>' : '');
+      'Toque em “Gerar resumo com IA” para atualizar.</div>' : '') +
+    sourceHtml + mainHtml +
+    '<div class="sum-block"><h3>Decisões</h3>' + list(s.decisions) + '</div>' +
+    '<div class="sum-block"><h3>Pontos em aberto</h3>' + list(s.open) + '</div>' +
+    ((s.keywords && s.keywords.length) ? '<div class="sum-block"><h3>Temas mais citados</h3><div class="kw">' +
+      s.keywords.map(function(k){ return '<span class="tag">' + esc(k) + '</span>'; }).join("") + '</div></div>' : '') +
+    (shareHtml ? '<div class="sum-block"><h3>Tempo de fala (por palavras)</h3>' + shareHtml + '</div>' : '');
 }
 
-function generateSummary(silent){
-  var m = cur();
+function mergeSummaryTasks(m, newTasks){
+  var added = 0;
+  (newTasks || []).forEach(function(t){
+    if (!t || !t.text) return;
+    var incoming = tokens(t.text);
+    var match = null;
+    m.tasks.forEach(function(existing){
+      if (match) return;
+      var other = tokens(existing.text);
+      var common = incoming.filter(function(w){ return other.indexOf(w) >= 0; }).length;
+      var union = {};
+      incoming.concat(other).forEach(function(w){ union[w] = 1; });
+      var similarity = common / Math.max(1, Object.keys(union).length);
+      if (existing.text.toLowerCase() === t.text.toLowerCase() || similarity >= 0.55) match = existing;
+    });
+    if (match){
+      if (!match.done){
+        match.text = t.text;
+        if (t.owner) match.owner = t.owner;
+        if (t.due) match.due = t.due;
+      }
+    } else {
+      m.tasks.push({ text: t.text, owner: t.owner || "", due: t.due || "", done: false });
+      added++;
+    }
+  });
+  return added;
+}
+
+function generateSummary(silent, meeting){
+  var m = meeting || cur();
   var result = analyze(m);
   if (!result){
-    renderSummary();
+    if (m === cur()) renderSummary();
     if (!silent) toast(m.audioUrl
       ? "Ainda não há transcrição — o áudio está salvo. Toque em Transcrever com IA e gere o resumo de novo."
       : "Ainda não há transcrição. Grave ou cole o texto na aba Transcrição.");
     return false;
   }
+  result.source = "simples";
   m.summary = result;
   m.summaryStale = false;
-  var existing = {};
-  m.tasks.forEach(function(t){ existing[t.text.toLowerCase()] = 1; });
-  var added = 0;
-  result.tasks.forEach(function(t){
-    if (!existing[t.text.toLowerCase()]){ m.tasks.push(t); added++; }
-  });
-  renderSummary(); renderTasks(); renderLibrary();
-  if (!silent) toast("Resumo gerado" + (added ? " · " + added + (added===1?" tarefa extraída":" tarefas extraídas") : "") + ".");
+  var added = mergeSummaryTasks(m, result.tasks);
+  if (m === cur()){ renderSummary(); renderTasks(); }
+  renderLibrary();
+  if (!silent) toast("Resumo simples gerado" + (added ? " · " + added + (added === 1 ? " tarefa extraída" : " tarefas extraídas") : "") + ".");
   return true;
+}
+
+/* ================= resumo com IA =================
+   Sintetiza a transcrição com o mesmo provedor/chave da aba IA.
+   O resumo simples (extrativo) é só o fallback sem chave ou em erro. */
+var summaryJob = { active: false, meetingId: null, abort: null, timer: null, startedAt: 0 };
+function setSumError(html){
+  var box = $("sumError");
+  box.innerHTML = html || "";
+  box.classList.toggle("show", !!html);
+  if (html) $("sumOk").classList.remove("show");
+  Array.prototype.forEach.call(box.querySelectorAll("[data-goto]"), function(b){
+    b.addEventListener("click", function(){ switchTab(b.getAttribute("data-goto")); });
+  });
+}
+function setSumOk(html){
+  var box = $("sumOk");
+  box.innerHTML = html || "";
+  box.classList.toggle("show", !!html);
+  if (html) $("sumError").classList.remove("show");
+}
+function setSumProgress(phase){
+  var box = $("sumProgress"), lbl = $("sumProgressLbl");
+  if (!phase){ box.classList.remove("show"); return; }
+  box.classList.add("show", "indeterminate");
+  var elapsedSec = Math.floor((Date.now() - summaryJob.startedAt) / 1000);
+  lbl.textContent = phase + " · " + elapsedSec + "s decorridos";
+}
+function summaryTranscriptText(m){
+  return m.segments
+    .filter(function(s){ return !(s.marker && s.text === "Momento marcado"); })
+    .map(function(s){
+      return (s.t != null ? "[" + fmtTime(s.t) + "] " : "") + s.speaker + ": " + s.text;
+    }).join("\n");
+}
+function summaryPrompt(m){
+  return "Você é um especialista em atas de reunião. A partir da transcrição abaixo, gere um resumo de verdade do que foi discutido, em português brasileiro.\n\n" +
+    "Regras obrigatórias:\n" +
+    "- SINTETIZE com suas próprias palavras. NÃO copie nem repita as falas das pessoas, nem monte o resumo colando frases da transcrição.\n" +
+    "- Não invente nada: só afirme o que foi dito. Se algo não foi decidido ou não ficou claro, coloque em pontos em aberto — não conclua por conta própria.\n" +
+    "- Preserve números, valores, percentuais, prazos, nomes de pessoas, empresas e produtos exatamente como citados.\n" +
+    "- overview: visão geral em 2 a 4 frases — objetivo da reunião e o essencial do que saiu dela.\n" +
+    "- topics: os tópicos principais discutidos (reunião curta: 1 a 3; longa: até 7). Cada um com title curto e detail de 1 a 3 frases explicando o que foi falado, contextos, números e posições relevantes — sem citar falas literais.\n" +
+    "- decisions: só o que foi efetivamente decidido/combinado/aprovado, reformulado. Se nada foi decidido, lista vazia.\n" +
+    "- openPoints: dúvidas, pendências e o que ficou para depois, reformulados. Se não houver, lista vazia.\n" +
+    "- tasks: só compromissos e ações assumidos explicitamente. text = ação reformulada no infinitivo ou imperativo curto; owner = responsável apenas se citado ou se a pessoa assumiu a tarefa (use o nome/rótulo do falante); due = prazo apenas se citado, como foi dito (ex.: \"sexta-feira\", \"dia 20/01\"). Sem responsável ou prazo citados, use \"\". Não transforme discussão em tarefa.\n" +
+    "- keywords: até 8 temas centrais, em palavras ou expressões curtas.\n" +
+    "- Ignore cumprimentos, conversa fiada e trechos [inaudível].\n\n" +
+    "Reunião: " + (m.title || "(sem título)") + " · " + fmtDate(m.date) +
+    (m.participants.length ? " · Participantes: " + m.participants.join(", ") : "") +
+    (m.durationSec ? " · Duração: " + fmtTime(m.durationSec) : "") + "\n\n" +
+    "Transcrição:\n" + summaryTranscriptText(m);
+}
+function parseSummaryJson(text){
+  var clean = String(text || "").trim()
+    .replace(/^```(?:json)?\s*/i, "").replace(/\s*```$/, "");
+  var start = clean.indexOf("{"), end = clean.lastIndexOf("}");
+  if (start < 0 || end <= start) return null;
+  try { return JSON.parse(clean.slice(start, end + 1)); } catch (e) { return null; }
+}
+function normalizeAISummary(parsed, m, prov, modelId){
+  function strList(v){
+    return (Array.isArray(v) ? v : []).map(function(x){
+      return typeof x === "string" ? x.trim() : (x && x.text ? String(x.text).trim() : "");
+    }).filter(Boolean).slice(0, 12);
+  }
+  var topics = (Array.isArray(parsed.topics) ? parsed.topics : []).map(function(t){
+    if (typeof t === "string") return { title: t.trim(), detail: "" };
+    return { title: String((t && t.title) || "").trim(),
+             detail: String((t && (t.detail || t.description || t.summary)) || "").trim() };
+  }).filter(function(t){ return t.title || t.detail; }).slice(0, 10);
+  var tasks = (Array.isArray(parsed.tasks) ? parsed.tasks : []).map(function(t){
+    if (typeof t === "string") return { text: cleanTaskText(t), owner: "", due: "" };
+    return { text: cleanTaskText(String((t && t.text) || "")),
+             owner: String((t && t.owner) || "").trim(),
+             due: String((t && t.due) || "").trim() };
+  }).filter(function(t){ return t.text.replace(/[.\s]/g, "").length > 2; }).slice(0, 20);
+  var local = analyze(m);
+  return {
+    source: "ia",
+    providerLabel: prov.label,
+    modelId: modelId,
+    overview: String(parsed.overview || "").trim(),
+    topics: topics,
+    highlights: [],
+    decisions: strList(parsed.decisions).map(function(text){ return { text: text }; }),
+    open: strList(parsed.openPoints || parsed.open).map(function(text){ return { text: text }; }),
+    keywords: strList(parsed.keywords).slice(0, 8),
+    tasks: tasks,
+    share: local ? local.share : {},
+    generatedAt: new Date().toISOString()
+  };
+}
+function summaryApiError(prov, status, data, raw){
+  if (aiSettings.provider === "gemini") return geminiErrorText(prov, status, data, raw);
+  var err = data && data.error ? data.error : null;
+  var detail = err
+    ? (typeof err === "string" ? err : (err.message || JSON.stringify(err))) +
+      (err.code ? " [código: " + err.code + "]" : "") +
+      (err.type ? " [tipo: " + err.type + "]" : "")
+    : (raw || "").slice(0, 500);
+  var hint = status === 401 ? "\nConfira se a chave foi colada inteira e é do provedor escolhido (" + prov.label + ")."
+    : status === 429 ? "\nLimite de uso ou falta de créditos no provedor. Aguarde um pouco ou confira sua conta."
+    : status === 404 ? "\nModelo de resumo não encontrado para esta chave. Confira o provedor na aba IA."
+    : "";
+  return "Erro da API " + prov.label + " (HTTP " + status + "): " + detail + hint;
+}
+function generateSummaryAI(opts){
+  opts = opts || {};
+  var m = opts.meeting || cur();
+  var prov = aiProvider();
+  if (summaryJob.active){
+    if (!opts.auto) toast("Já estou gerando o resumo com IA — aguarde um instante.");
+    return;
+  }
+  if (!m.segments.length){
+    if (!opts.auto){
+      toast(m.audioUrl
+        ? "Ainda não há transcrição — o áudio está salvo. Toque em Transcrever com IA primeiro."
+        : "Ainda não há transcrição. Grave ou cole o texto na aba Transcrição.");
+    }
+    return;
+  }
+  var key = getAIKey();
+  if (!key){
+    /* fallback pedido: sem chave, resumo simples no aparelho */
+    var made = generateSummary(true, m);
+    if (m === cur()){
+      setSumError("Sem chave de API de " + esc(prov.label) + " salva, gerei o <b>resumo simples</b> " +
+        "(trechos da transcrição). Para o resumo sintetizado com tópicos e decisões, cole sua chave na aba IA " +
+        "e toque em “Gerar resumo com IA”. " +
+        '<button class="btn small gold" type="button" data-goto="ai">Ir para a aba IA</button>');
+    }
+    if (!opts.auto) toast(made ? "Sem chave: resumo simples gerado. Veja o aviso na aba Resumo."
+                               : "Cole sua chave na aba IA para gerar o resumo com IA.");
+    return;
+  }
+
+  var isGemini = aiSettings.provider === "gemini";
+  var modelId = isGemini ? aiModel().id : prov.summaryModel;
+  var endpoint = isGemini
+    ? prov.endpoint + "/models/" + modelId + ":generateContent"
+    : prov.summaryEndpoint;
+  var prompt = summaryPrompt(m);
+  var body, headers = { "Content-Type": "application/json" };
+  if (isGemini){
+    headers["x-goog-api-key"] = key;
+    body = {
+      contents: [{ parts: [{ text: prompt }] }],
+      generationConfig: {
+        temperature: 0.2,
+        maxOutputTokens: 8192,
+        responseMimeType: "application/json",
+        responseSchema: {
+          type: "OBJECT",
+          properties: {
+            overview: { type: "STRING" },
+            topics: { type: "ARRAY", items: { type: "OBJECT",
+              properties: { title: { type: "STRING" }, detail: { type: "STRING" } },
+              required: ["title", "detail"] } },
+            decisions: { type: "ARRAY", items: { type: "STRING" } },
+            openPoints: { type: "ARRAY", items: { type: "STRING" } },
+            tasks: { type: "ARRAY", items: { type: "OBJECT",
+              properties: { text: { type: "STRING" }, owner: { type: "STRING" }, due: { type: "STRING" } },
+              required: ["text", "owner", "due"] } },
+            keywords: { type: "ARRAY", items: { type: "STRING" } }
+          },
+          required: ["overview", "topics", "decisions", "openPoints", "tasks", "keywords"]
+        }
+      }
+    };
+  } else {
+    headers["Authorization"] = "Bearer " + key;
+    body = {
+      model: modelId,
+      temperature: 0.2,
+      response_format: { type: "json_object" },
+      messages: [
+        { role: "system", content: "Você gera atas de reunião em português brasileiro e responde somente com JSON válido, " +
+          "no formato {\"overview\":\"...\",\"topics\":[{\"title\":\"...\",\"detail\":\"...\"}],\"decisions\":[\"...\"]," +
+          "\"openPoints\":[\"...\"],\"tasks\":[{\"text\":\"...\",\"owner\":\"\",\"due\":\"\"}],\"keywords\":[\"...\"]}." },
+        { role: "user", content: prompt }
+      ]
+    };
+  }
+
+  var controller = window.AbortController ? new AbortController() : null;
+  summaryJob.active = true;
+  summaryJob.meetingId = m.id;
+  summaryJob.abort = controller;
+  summaryJob.startedAt = Date.now();
+  $("btnSummaryAI").disabled = true;
+  $("btnSummary").disabled = true;
+  $("btnCancelSummaryAI").hidden = false;
+  setSumError(""); setSumOk("");
+  var phase = "Lendo a transcrição e sintetizando com " + prov.label + " (" + modelId + ")…";
+  setSumProgress(phase);
+  summaryJob.timer = setInterval(function(){ setSumProgress(phase); }, 500);
+  if (m === cur()) renderSummary();
+
+  function finish(){
+    clearInterval(summaryJob.timer);
+    summaryJob.active = false;
+    summaryJob.meetingId = null;
+    summaryJob.abort = null;
+    $("btnSummaryAI").disabled = false;
+    $("btnSummary").disabled = false;
+    $("btnCancelSummaryAI").hidden = true;
+    setSumProgress(null);
+  }
+  function fail(message, toastMsg){
+    finish();
+    var keptAI = m.summary && m.summary.source === "ia" && !m.summaryStale;
+    var fallback = false;
+    if (!keptAI) fallback = generateSummary(true, m);
+    if (m === cur()){
+      setSumError(esc(message) +
+        (fallback ? "\n\nEnquanto isso, deixei o <b>resumo simples</b> abaixo (trechos da transcrição). " +
+                    "Toque em “Gerar resumo com IA” para tentar de novo." : ""));
+      renderSummary(); renderTasks();
+    }
+    toast(toastMsg);
+  }
+
+  var fetchOpts = { method: "POST", headers: headers, body: JSON.stringify(body) };
+  if (controller) fetchOpts.signal = controller.signal;
+  fetch(endpoint, fetchOpts).then(function(res){
+    return res.text().then(function(raw){
+      var data = null;
+      try { data = JSON.parse(raw); } catch (e) { /* tratado abaixo */ }
+      if (!res.ok) throw { status: res.status, data: data, raw: raw };
+      if (!data) throw { status: res.status, data: null, raw: raw };
+      return data;
+    });
+  }).then(function(data){
+    var text = "";
+    if (isGemini){
+      if (data.promptFeedback && data.promptFeedback.blockReason)
+        throw { blocked: data.promptFeedback.blockReason };
+      var cand = data.candidates && data.candidates[0];
+      if (cand && cand.content && cand.content.parts)
+        text = cand.content.parts.map(function(p){ return p.text || ""; }).join("");
+      if (!text.trim())
+        throw { empty: cand && cand.finishReason ? cand.finishReason : "" };
+    } else {
+      var choice = data.choices && data.choices[0];
+      text = choice && choice.message ? (choice.message.content || "") : "";
+      if (!text.trim()) throw { empty: choice && choice.finish_reason ? choice.finish_reason : "" };
+    }
+    var parsed = parseSummaryJson(text);
+    if (!parsed || (!parsed.overview && !(parsed.topics && parsed.topics.length)))
+      throw { badJson: text.slice(0, 500) };
+    var secs = Math.max(1, Math.round((Date.now() - summaryJob.startedAt) / 1000));
+    var result = normalizeAISummary(parsed, m, prov, modelId);
+    m.summary = result;
+    m.summaryStale = false;
+    var added = mergeSummaryTasks(m, result.tasks);
+    finish();
+    if (m === cur()){
+      renderSummary(); renderTasks();
+      setSumOk("<b>Resumo com IA pronto</b> em " + secs + "s via " + esc(prov.label) + " · " + esc(modelId) +
+        ": " + result.topics.length + (result.topics.length === 1 ? " tópico" : " tópicos") +
+        ", " + result.decisions.length + (result.decisions.length === 1 ? " decisão" : " decisões") +
+        (added ? ", " + added + (added === 1 ? " tarefa nova na aba Tarefas" : " tarefas novas na aba Tarefas") : "") + ".");
+    }
+    renderLibrary();
+    toast("Resumo com IA pronto: tópicos, decisões e tarefas na aba Resumo.");
+  }).catch(function(err){
+    if (err && err.name === "AbortError"){
+      finish();
+      if (m === cur()){
+        setSumError("Geração do resumo cancelada. A transcrição continua salva — toque em “Gerar resumo com IA” para tentar de novo.");
+        renderSummary();
+      }
+      toast("Resumo com IA cancelado.");
+    } else if (err && typeof err.status === "number"){
+      fail(summaryApiError(prov, err.status, err.data, err.raw),
+           "A API " + prov.label + " recusou o resumo (HTTP " + err.status + "). Veja o erro exato na aba Resumo.");
+    } else if (err && err.blocked){
+      fail("O " + prov.label + " bloqueou o processamento desta transcrição (motivo: " + err.blocked + "). Tente outro provedor na aba IA.",
+           "O provedor bloqueou o resumo. Veja o aviso na aba Resumo.");
+    } else if (err && "empty" in err){
+      fail("A API " + prov.label + " respondeu sem texto de resumo" +
+           (err.empty ? " (finishReason: " + err.empty + ")" : "") + ". Tente de novo em instantes.",
+           "A IA não devolveu o resumo. Veja o aviso na aba Resumo.");
+    } else if (err && err.badJson){
+      fail("A API " + prov.label + " respondeu fora do formato esperado de resumo: " + err.badJson,
+           "Resposta da IA fora do formato. Veja o aviso na aba Resumo.");
+    } else {
+      fail("Falha ao falar com a API " + prov.label + " (" + endpoint + "): " +
+           ((err && err.message) || "erro de rede") +
+           ". Confira a internet do aparelho e tente de novo — a transcrição continua salva.",
+           "Falha de rede ao gerar o resumo. Veja o aviso na aba Resumo.");
+    }
+  });
 }
 
 /* ================= export ================= */
@@ -1874,14 +2257,28 @@ function summaryText(m){
   var s = m.summary;
   if (!s) return "";
   function lines(items){
+    items = items || [];
     return items.length ? items.map(function(x){
-      return "- " + cleanTaskText(x.text) + (x.t!=null ? " ["+fmtTime(x.t)+"]" : "") + " ("+x.speaker+")";
+      var text = typeof x === "string" ? x : x.text;
+      var ref = (x && typeof x === "object")
+        ? (x.t != null ? " [" + fmtTime(x.t) + "]" : "") + (x.speaker ? " (" + x.speaker + ")" : "")
+        : "";
+      return "- " + cleanTaskText(text) + ref;
     }).join("\n") : "- Nada identificado.";
   }
-  return "## Pontos principais\n"+lines(s.highlights)+
-    "\n\n## Decisões\n"+lines(s.decisions)+
-    "\n\n## Pontos em aberto\n"+lines(s.open)+
-    (s.keywords.length ? "\n\n## Temas mais citados\n"+s.keywords.join(", ") : "");
+  var parts = [];
+  if (s.overview) parts.push("## Visão geral\n" + s.overview);
+  if (s.topics && s.topics.length)
+    parts.push("## Tópicos principais\n" + s.topics.map(function(t){
+      return "- **" + t.title + "**" + (t.detail ? " — " + t.detail : "");
+    }).join("\n"));
+  else if (s.highlights && s.highlights.length)
+    parts.push("## Pontos principais\n" + lines(s.highlights));
+  parts.push("## Decisões\n" + lines(s.decisions));
+  parts.push("## Pontos em aberto\n" + lines(s.open));
+  if (s.keywords && s.keywords.length)
+    parts.push("## Temas mais citados\n" + s.keywords.join(", "));
+  return parts.join("\n\n");
 }
 function ataText(m){
   var head = "# " + (m.title||"Reunião sem título") + "\n" +
@@ -2241,8 +2638,11 @@ function finishRecording(){
     switchTab("ai");
     toast("Áudio salvo, sem transcrição. Toque em Transcrever com IA.");
   } else {
-    setStatus("Gravação encerrada. Confira os falantes na aba Transcrição e gere o resumo na aba Resumo.");
-    if (generateSummary(true)) toast("Gravação encerrada — resumo e tarefas gerados.");
+    setStatus("Gravação encerrada. Confira os falantes na aba Transcrição e veja o resumo na aba Resumo.");
+    if (aiSettings.keys[aiSettings.provider]){
+      toast("Gravação encerrada — gerando o resumo com IA…");
+      generateSummaryAI({ meeting: m, auto: true });
+    } else if (generateSummary(true)) toast("Gravação encerrada — resumo simples gerado. Para tópicos sintetizados, use “Gerar resumo com IA” na aba Resumo.");
     else toast("Gravação encerrada.");
   }
   updateDiag();
@@ -2488,7 +2888,11 @@ $("btnCancelAI").addEventListener("click", function(){
   if (aiJob.abort) aiJob.abort.abort();
 });
 
-$("btnSummary").addEventListener("click", function(){ generateSummary(false); });
+$("btnSummaryAI").addEventListener("click", function(){ generateSummaryAI({}); });
+$("btnCancelSummaryAI").addEventListener("click", function(){
+  if (summaryJob.abort) summaryJob.abort.abort();
+});
+$("btnSummary").addEventListener("click", function(){ setSumError(""); setSumOk(""); generateSummary(false); });
 $("btnCopySummary").addEventListener("click", function(){
   var m = cur();
   if (!m.summary){ toast("Gere o resumo primeiro."); return; }
