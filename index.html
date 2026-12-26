@@ -634,7 +634,7 @@ input[type=file]{display:none}
     <aside class="library panel" id="libraryPanel" aria-label="Minhas reuniões">
       <div class="pad">
         <h2 class="sec">Minhas reuniões</h2>
-        <p class="hint">Nesta sessão. Baixe o backup para guardar e importar depois.</p>
+        <p class="hint">Salvas neste aparelho. Baixe o backup para ter uma cópia fora dele.</p>
         <input class="search" id="searchLib" type="search" placeholder="Buscar por título ou participante…">
         <div class="meeting-list" id="meetingList"></div>
         <div class="backup-row">
@@ -667,13 +667,14 @@ var currentId = null;
 var currentSpeaker = "Falante 1";
 var deleteArmed = false;
 
+function localDate(d){ return new Date(d.getTime() - d.getTimezoneOffset()*60000).toISOString().slice(0,10); }
 function newMeeting(){
   var now = new Date();
   var m = {
     id: uid(),
     title: "",
     participants: [],
-    date: now.toISOString().slice(0,10),
+    date: localDate(now),
     durationSec: 0,
     segments: [],
     summary: null,
@@ -982,6 +983,7 @@ function renderLibrary(){
   Array.prototype.forEach.call($("meetingList").querySelectorAll("[data-open]"), function(btn){
     btn.addEventListener("click", function(){
       if (rec.state !== "idle"){ toast("Encerre a gravação antes de trocar de reunião."); return; }
+      if (playback.active){ toast("Pare a transcrição do áudio antes de trocar de reunião."); return; }
       currentId = btn.getAttribute("data-open");
       currentSpeaker = "Falante 1"; deleteArmed = false; syncDeleteBtn();
       renderAll();
@@ -1579,7 +1581,7 @@ function transcribeWithAI(){
         (xhr.responseText || "").slice(0, 500));
       return;
     }
-    applyAITranscription(data, prov, model, secs);
+    applyAITranscription(m, data, prov, model, secs);
   };
   xhr.onerror = function(){
     finish();
@@ -1625,6 +1627,10 @@ function geminiPrompt(m, chunk){
     "mantendo o mesmo número para a mesma voz do início ao fim.\n" +
     (m.participants.length
       ? "- Participantes conhecidos (use estes nomes na grafia quando forem citados, mas mantenha os rótulos Falante N): " + m.participants.join(", ") + ".\n"
+      : "") +
+    (chunk && chunk.prev && chunk.prev.length
+      ? "- Este trecho continua o anterior e repete os últimos segundos dele. Final do trecho anterior (só para reconhecer as vozes; mantenha os mesmos rótulos para as mesmas pessoas):\n" +
+        chunk.prev.map(function(x){ return "  " + (x.speaker || "Falante 1") + ": " + x.text; }).join("\n") + "\n"
       : "") +
     "- Um segmento por turno de fala, curto: no máximo 2 frases ou cerca de 15 segundos por segmento. Se a mesma pessoa falar por mais tempo, divida em segmentos seguidos do mesmo falante.\n" +
     "- start = segundo em que o trecho começa, contado do início " + (chunk ? "deste trecho de áudio" : "do áudio") +
@@ -1831,7 +1837,7 @@ function transcribeWithGeminiChunked(m, prov, model, key){
         aiJob.lastPct = null; setAIProgress(aiJob.phase, null);
         return blobToBase64(wavChunkBlob(buffer, start, end)).then(function(b64){
           var body = geminiTranscriptionBody(
-            geminiPrompt(m, { dur: end - start }),
+            geminiPrompt(m, { dur: end - start, prev: i ? chunks[i-1].segments.slice(-8) : [] }),
             { inlineData: { mimeType: "audio/wav", data: b64 } }, model);
           var opts = {
             method: "POST",
@@ -1869,7 +1875,7 @@ function transcribeWithGeminiChunked(m, prov, model, key){
         " trechos com sobreposição para não pular partes — confira os falantes nas junções entre trechos." +
         (truncated ? " <b>Atenção:</b> um trecho atingiu o limite de saída e pode estar incompleto." : "");
       applied = true;
-      applyAITranscription({ segments: merged, duration: dur }, prov, model, secs, note);
+      applyAITranscription(m, { segments: merged, duration: dur }, prov, model, secs, note);
     });
   }).catch(function(err){
     if (err && (err.aborted || err.name === "AbortError")){
@@ -2058,7 +2064,7 @@ function transcribeWithGemini(m, prov, model, key){
     var note = (cand && cand.finishReason === "MAX_TOKENS")
       ? " <b>Atenção:</b> a resposta atingiu o limite de saída e a transcrição pode estar incompleta no final — confira o último trecho."
       : "";
-    applyAITranscription({ segments: segments }, prov, model, secs, note);
+    applyAITranscription(m, { segments: segments }, prov, model, secs, note);
   }).catch(function(err){
     if (err && (err.aborted || err.name === "AbortError")){
       fail("Envio cancelado. O áudio continua salvo — toque em “Transcrever com IA” para tentar de novo.",
@@ -2236,8 +2242,8 @@ function extractGeminiSegments(data, text){
   if (fromData && fromData.length) return fromData;
   return clean ? parseGeminiLines(clean) : [];
 }
-function applyAITranscription(data, prov, model, secs, note){
-  var m = cur();
+function applyAITranscription(m, data, prov, model, secs, note){
+  if (meetings.indexOf(m) < 0){ toast("A reunião foi excluída; transcrição descartada."); return; }
   var rawSegs = Array.isArray(data.segments) ? data.segments : [];
   var speakerMap = {}, speakerCount = 0;
   var segs = [];
@@ -2284,8 +2290,8 @@ function applyAITranscription(data, prov, model, secs, note){
   if (typeof data.duration === "number" && data.duration > 0)
     m.durationSec = Math.round(data.duration);
   editingSeg = -1;
-  markStale();
-  renderSegments(); renderStats(); renderLibrary(); renderRecover(); updateAICost();
+  if (m.summary) m.summaryStale = true;
+  renderSummary(); renderSegments(); renderStats(); renderLibrary(); renderRecover(); updateAICost();
   var speakers = {};
   segs.forEach(function(s){ speakers[s.speaker] = 1; });
   var nSpeakers = Object.keys(speakers).length;
@@ -2304,7 +2310,7 @@ function applyAITranscription(data, prov, model, secs, note){
   notifyDone("Transcrição pronta",
     segs.length + (segs.length === 1 ? " trecho transcrito" : " trechos transcritos") +
     ". Gerando o resumo com IA…");
-  switchTab("transcript");
+  if (m === cur()) switchTab("transcript");
   toast("Transcrição com IA pronta: " + segs.length + (segs.length === 1 ? " trecho" : " trechos") +
     ". Gerando o resumo com IA…");
   /* o áudio já foi ao provedor: sintetizar a transcrição com a mesma chave,
@@ -3357,7 +3363,17 @@ function recordingStatusHtml(){
 /* início comum aos dois modos: recordStream é o que o MediaRecorder grava
    (microfone puro ou a mistura aba+microfone); rec.audioCtx/rec.analyser já
    vêm preparados por quem chamou */
+/* reunião que já tem áudio não é sobrescrita: o novo vai para outra */
+function keepExistingAudio(){
+  var old = cur();
+  if (!old.audioBlob && !old.durationSec) return;
+  var m = newMeeting();
+  m.title = old.title; m.participants = old.participants.slice();
+  deleteArmed = false; syncDeleteBtn(); renderAll();
+  toast("Essa reunião já tem áudio: criei uma nova para não apagar nada.");
+}
 function beginRecording(recordStream){
+  keepExistingAudio();
   rec.starting = false;
   rec.stream = recordStream; rec.chunks = []; rec.stopping = false; rec.endedByShare = false;
   rec.accumulated = cur().durationSec || 0;
@@ -3599,6 +3615,7 @@ function finishRecording(){
 }
 
 /* ================= import transcript text ================= */
+var NOT_A_NAME = /^(prazos?|obs|observaç(ão|ões)|decis(ão|ões)|tarefas?|aç(ão|ões)|pauta|assunto|tema|atenção|importante|resumo|objetivos?|próximos passos|data|hora|local|link|total|valor|metas?|status|exemplo|pendências?|responsável)$/i;
 function parseTranscript(text){
   var lines = text.split(/\r?\n/), added = 0;
   lines.forEach(function(line){
@@ -3612,7 +3629,7 @@ function parseTranscript(text){
       body = mTime[4];
     }
     var mWho = body.match(/^([^:]{1,40}):\s+(.+)$/);
-    if (mWho && mWho[1].trim().split(/\s+/).length <= 3 && !/[.!?]/.test(mWho[1])){
+    if (mWho && mWho[1].trim().split(/\s+/).length <= 3 && !/[.!?]/.test(mWho[1]) && !NOT_A_NAME.test(mWho[1].trim())){
       speaker = mWho[1].trim();
       body = mWho[2];
       var m = cur();
@@ -3676,6 +3693,7 @@ $("btnTheme").addEventListener("click", function(){
 });
 $("btnNew").addEventListener("click", function(){
   if (rec.state!=="idle"){ toast("Encerre a gravação antes de criar outra reunião."); return; }
+  if (playback.active){ toast("Pare a transcrição do áudio antes de criar outra reunião."); return; }
   newMeeting(); deleteArmed = false; syncDeleteBtn(); renderAll(); switchTab("record");
   setRecSource(rec.source);
   $("mTitle").focus();
@@ -3770,6 +3788,8 @@ $("btnImportAudio").addEventListener("click", function(){ $("fileAudio").click()
 $("fileAudio").addEventListener("change", function(){
   var f = this.files[0]; this.value = "";
   if (!f) return;
+  if (rec.state !== "idle" || playback.active){ toast("Encerre a gravação antes de importar áudio."); return; }
+  keepExistingAudio();
   var m = cur();
   m.audioUrl = URL.createObjectURL(f);
   m.audioName = f.name;
@@ -3897,6 +3917,7 @@ $("btnCopyAll").addEventListener("click", function(){
 });
 $("btnDelete").addEventListener("click", function(){
   if (rec.state!=="idle"){ toast("Encerre a gravação antes de excluir."); return; }
+  if (playback.active){ toast("Pare a transcrição do áudio antes de excluir."); return; }
   if (!deleteArmed){ deleteArmed = true; syncDeleteBtn(); return; }
   meetings = meetings.filter(function(m){ return m.id!==currentId; });
   deleteArmed = false; syncDeleteBtn();
@@ -3912,7 +3933,7 @@ $("btnBackup").addEventListener("click", function(){
              summaryStale: !!m.summaryStale,
              tasks:m.tasks, createdAt:m.createdAt };
   });
-  download("backup-reunioes-" + new Date().toISOString().slice(0,10) + ".json",
+  download("backup-reunioes-" + localDate(new Date()) + ".json",
            JSON.stringify({ app:"anotacoes-de-reunioes", version:1, meetings:data }, null, 2),
            "application/json");
   toast("Backup baixado com " + data.length + (data.length===1?" reunião":" reuniões") + ".");
@@ -3925,15 +3946,16 @@ $("fileBackup").addEventListener("change", function(){
     var data = JSON.parse(text);
     var list = Array.isArray(data) ? data : data.meetings;
     if (!Array.isArray(list) || !list.length) throw new Error("vazio");
-    meetings = list.map(function(m){
-      return { id:m.id||uid(), title:m.title||"", participants:m.participants||[],
-               date:m.date||"", durationSec:m.durationSec||0, segments:m.segments||[],
-               summary:m.summary||null, summaryStale: !!m.summaryStale, tasks:m.tasks||[],
-               audioUrl:null, audioName:"", audioBlob:null, createdAt:m.createdAt||Date.now() };
+    var have = {};
+    meetings.forEach(function(m){ have[m.id] = 1; });
+    var added = list.filter(Boolean).map(cleanMeeting).filter(function(m){
+      if (have[m.id]) return false;
+      return (have[m.id] = true);
     });
-    currentId = meetings[0].id;
+    meetings = meetings.concat(added);
     renderAll();
-    toast("Backup importado: " + meetings.length + (meetings.length===1?" reunião":" reuniões") + ".");
+    save();
+    toast("Backup importado: " + added.length + " novas, " + (list.length - added.length) + " já existiam (mantidas).");
   }).catch(function(){ toast("Esse arquivo não é um backup válido deste app."); });
 });
 
@@ -3941,12 +3963,89 @@ $("speechNote").textContent = SR
   ? "Transcrição com IA envia o áudio ao provedor escolhido — em reunião sigilosa, avalie antes."
   : "Transcrição com IA: Gemini, Groq ou OpenAI, com a sua chave guardada só neste aparelho.";
 
+/* ================= salvar no aparelho (IndexedDB) ================= */
+function cleanMeeting(m){
+  function str(v){ return typeof v === "string" ? v : ""; }
+  function objs(v){ return Array.isArray(v) ? v.filter(function(x){ return x && typeof x === "object"; }) : []; }
+  return {
+    id: /^[\w-]+$/.test(m.id) ? m.id : uid(),
+    title: str(m.title),
+    participants: Array.isArray(m.participants) ? m.participants.filter(str) : [],
+    date: /^\d{4}-\d{2}-\d{2}$/.test(m.date) ? m.date : "",
+    durationSec: +m.durationSec || 0,
+    segments: objs(m.segments).map(function(x){
+      return { speaker: str(x.speaker) || "Falante 1", text: str(x.text), t: typeof x.t === "number" ? x.t : null, marker: !!x.marker };
+    }),
+    summary: m.summary && typeof m.summary === "object" ? m.summary : null,
+    summaryStale: !!m.summaryStale,
+    tasks: objs(m.tasks).map(function(x){ return { text: str(x.text), owner: str(x.owner), due: str(x.due), done: !!x.done }; }),
+    audioUrl: null, audioName: "", audioBlob: null,
+    createdAt: +m.createdAt || Date.now()
+  };
+}
+var db = null, saved = {}, saveWarned = false;
+function saveFailed(){
+  saved = {}; /* tenta tudo de novo no próximo ciclo */
+  if (!saveWarned){ saveWarned = true; toast("Não consigo salvar neste aparelho. Baixe o backup e o áudio."); }
+}
+function record(m){
+  var r = {};
+  for (var k in m) if (k !== "audioUrl") r[k] = m[k];
+  return r;
+}
+/* shortcut: compara tudo a cada 2s; com centenas de reuniões, marcar só a alterada */
+function save(){
+  if (!db) return;
+  try{
+    var tx = db.transaction("meetings", "readwrite"), store = tx.objectStore("meetings"), live = {};
+    meetings.forEach(function(m){
+      live[m.id] = 1;
+      var empty = !m.title && !m.audioBlob && !m.segments.length && !m.tasks.length && !m.participants.length;
+      if (empty && !(m.id in saved)) return;
+      var sig = JSON.stringify(record(m)) + (m.audioBlob ? m.audioBlob.size : 0);
+      if (saved[m.id] !== sig){ store.put(record(m)); saved[m.id] = sig; }
+    });
+    Object.keys(saved).forEach(function(id){ if (!live[id]){ store.delete(id); delete saved[id]; } });
+    tx.onabort = saveFailed;
+  }catch(e){ saveFailed(); }
+}
+function openStore(){
+  if (!window.indexedDB){ saveFailed(); return; }
+  var req = indexedDB.open("anotacoes-reunioes", 1);
+  req.onupgradeneeded = function(){ req.result.createObjectStore("meetings", { keyPath: "id" }); };
+  req.onerror = saveFailed;
+  req.onsuccess = function(){
+    var conn = req.result, all = conn.transaction("meetings").objectStore("meetings").getAll();
+    all.onerror = saveFailed;
+    all.onsuccess = function(){
+      all.result.sort(function(a, b){ return b.createdAt - a.createdAt; }).forEach(function(m){
+        m.audioUrl = m.audioBlob ? URL.createObjectURL(m.audioBlob) : null;
+        meetings.push(m);
+        saved[m.id] = JSON.stringify(record(m)) + (m.audioBlob ? m.audioBlob.size : 0);
+      });
+      db = conn;
+      renderLibrary();
+    };
+  };
+  if (navigator.storage && navigator.storage.persist) navigator.storage.persist();
+  setInterval(save, 2000);
+  window.addEventListener("pagehide", save);
+  document.addEventListener("visibilitychange", function(){ if (document.visibilityState === "hidden") save(); });
+  window.addEventListener("beforeunload", function(ev){
+    save();
+    if (rec.state !== "idle" || aiJob.xhr || aiJob.abort){ ev.preventDefault(); ev.returnValue = ""; }
+  });
+}
+
 /* ================= init ================= */
-newMeeting();
+cur(); /* cria a primeira só se ainda não houver */
 renderAll();
 setRecUI();
 drawLevel();
 updateDiag();
+openStore();
+/* 6. ativa o modo offline e a notificação no Android */
+if (navigator.serviceWorker) navigator.serviceWorker.register("sw.js").catch(function(){});
 })();
 </script>
 </body>
