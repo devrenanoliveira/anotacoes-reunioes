@@ -206,13 +206,13 @@ details.paste textarea{width:100%;margin-top:12px;background:var(--bg2);border:1
 .sum-meta{display:flex;gap:6px 16px;flex-wrap:wrap;color:var(--muted);font-size:.88rem}
 .sum-meta .mi{display:inline-flex;align-items:center;gap:6px}
 .sum-meta svg{width:15px;height:15px;flex:none;color:var(--faint)}
-.sum-overview{font-size:1.02rem;line-height:1.65;margin:0;overflow-wrap:anywhere}
+.sum-overview{font-size:1.02rem;line-height:1.65;margin:0;overflow-wrap:anywhere;white-space:pre-wrap}
 .topic{margin-bottom:18px}
 .topic:last-child{margin-bottom:0}
 .topic .tt{font-weight:700;font-size:1.06rem;display:block;margin:0 0 7px;overflow-wrap:anywhere}
 .topic p{margin:0;color:var(--muted);overflow-wrap:anywhere}
 .topic ul{margin:0;padding-left:20px}
-.topic li{margin-bottom:9px;line-height:1.6;overflow-wrap:anywhere}
+.topic li{margin-bottom:12px;line-height:1.65;overflow-wrap:anywhere}
 .topic li::marker{color:var(--faint)}
 .topic li strong{font-weight:700}
 .mention{color:var(--blue);font-weight:600;white-space:nowrap}
@@ -507,8 +507,8 @@ input[type=file]{display:none}
 
         <!-- SUMMARY -->
         <section class="view" id="view-summary">
-          <p class="sum-intro"><b>Resumo com IA</b> lê a transcrição inteira e sintetiza o que foi discutido —
-            título da reunião, visão geral, tópicos principais com quem propôs o quê, decisões, pontos em aberto e tarefas — sem repetir as falas.
+          <p class="sum-intro"><b>Resumo com IA</b> lê a transcrição inteira e gera um resumo detalhado, proporcional à duração da conversa —
+            título, visão geral densa, principais tópicos desenvolvidos com quem disse o quê (inclusive dúvidas, divergências e o que ficou sem conclusão), decisões, pontos em aberto e tarefas — sem repetir as falas.
             Usa o provedor e a chave já configurados na aba IA (a transcrição em texto é enviada a ele).
             Sem chave, entra o resumo simples, gerado no aparelho a partir de trechos da transcrição.</p>
           <div class="sum-actions">
@@ -581,7 +581,7 @@ input[type=file]{display:none}
   </div>
 
   <footer>
-    <span>Anotações de Reuniões · v1.5</span>
+    <span>Anotações de Reuniões · v1.6</span>
     <span id="speechNote"></span>
   </footer>
 </div>
@@ -1853,7 +1853,7 @@ function renderSummary(){
   if (!s){
     if (summaryJob.active && summaryJob.meetingId === m.id){
       box.innerHTML = '<div class="empty">Gerando o resumo com IA a partir da transcrição…<br>' +
-        'Tópicos principais, decisões, pontos em aberto e tarefas aparecem aqui em instantes.</div>';
+        'Visão geral, principais tópicos desenvolvidos, decisões, pontos em aberto e tarefas aparecem aqui em instantes.</div>';
       return;
     }
     if (!m.segments.length && m.audioUrl){
@@ -1929,7 +1929,7 @@ function renderSummary(){
   if (s.overview)
     mainHtml += '<div class="sum-block"><h3>Visão geral</h3><p class="sum-overview">' + esc(s.overview) + '</p></div>';
   if (s.topics && s.topics.length){
-    mainHtml += '<div class="sum-block"><h3>Tópicos principais</h3>' + s.topics.map(function(t){
+    mainHtml += '<div class="sum-block"><h3>Principais tópicos</h3>' + s.topics.map(function(t){
       var bullets = (t.bullets && t.bullets.length) ? t.bullets
         : (t.detail ? [{ lead: "", detail: t.detail, speaker: "" }] : []);
       return '<div class="topic">' +
@@ -2036,24 +2036,58 @@ function summaryTranscriptText(m){
       return (s.t != null ? "[" + fmtTime(s.t) + "] " : "") + s.speaker + ": " + s.text;
     }).join("\n");
 }
+/* profundidade proporcional ao tamanho da conversa: conversa curta já
+   rende resumo desenvolvido; conversa longa rende resumo longo, sem achatar */
+function summaryScale(m){
+  var words = wordCount(m);
+  if (words <= 220) return { words: words, maxTokens: 8192,
+    overview: "3 a 5 frases (cerca de 70 a 120 palavras)",
+    topics: "2 a 4 tópicos, se a conversa tiver assuntos distintos (não force divisão artificial)",
+    bullets: "2 a 3 bullets por tópico", total: "280 a 500 palavras" };
+  if (words <= 600) return { words: words, maxTokens: 12288,
+    overview: "4 a 6 frases (cerca de 110 a 170 palavras)",
+    topics: "3 a 5 tópicos", bullets: "2 a 3 bullets por tópico", total: "500 a 900 palavras" };
+  if (words <= 1500) return { words: words, maxTokens: 16384,
+    overview: "cerca de 150 a 220 palavras, em um parágrafo denso ou dois curtos",
+    topics: "4 a 7 tópicos", bullets: "2 a 4 bullets por tópico", total: "900 a 1.400 palavras" };
+  if (words <= 3500) return { words: words, maxTokens: 24576,
+    overview: "cerca de 180 a 260 palavras, em um parágrafo denso ou dois curtos",
+    topics: "5 a 8 tópicos", bullets: "3 a 4 bullets por tópico", total: "1.300 a 2.000 palavras" };
+  if (words <= 8000) return { words: words, maxTokens: 32768,
+    overview: "cerca de 220 a 320 palavras, em dois parágrafos",
+    topics: "7 a 10 tópicos", bullets: "3 a 4 bullets por tópico", total: "1.900 a 3.000 palavras" };
+  return { words: words, maxTokens: 49152,
+    overview: "cerca de 250 a 380 palavras, em dois parágrafos",
+    topics: "9 a 14 tópicos", bullets: "3 a 5 bullets por tópico", total: "2.800 a 4.200 palavras" };
+}
 function summaryPrompt(m){
-  return "Você é um especialista em atas de reunião. A partir da transcrição abaixo, gere um resumo de verdade do que foi discutido, em português brasileiro.\n\n" +
+  var scale = summaryScale(m);
+  return "Você é um especialista em atas e resumos de conversa. A partir da transcrição abaixo, gere um resumo DETALHADO e desenvolvido do que foi discutido, em português brasileiro — no padrão de um bom resumo de reunião que a pessoa lê no lugar da transcrição e entende a conversa inteira: os assuntos, quem disse o quê, as dúvidas, as divergências e o que ficou sem conclusão.\n\n" +
+    "PROFUNDIDADE — o ponto mais importante:\n" +
+    "- NÃO seja sucinto. Isto não é um resumo executivo de três linhas: é um relato desenvolvido. Na dúvida entre detalhar e cortar, detalhe. Um resumo curto demais é o pior erro possível aqui.\n" +
+    "- A transcrição tem cerca de " + scale.words + " palavras" +
+      (m.durationSec ? " (" + fmtTime(m.durationSec) + " de conversa)" : "") +
+      ". Meta de extensão: overview + topics somando aproximadamente " + scale.total +
+      ". Só fique abaixo disso se a transcrição realmente não tiver conteúdo para tanto — e nunca invente conteúdo para atingir a meta.\n" +
+    "- Cobertura completa: antes de escrever, percorra a transcrição inteira, do início ao fim, e garanta que NENHUM assunto relevante fique de fora — inclusive desvios do tema principal, exemplos, comparações, curiosidades e brincadeiras que revelem uma posição ou mudem o tom da conversa. Se um assunto foi mencionado e desenvolvido, ele entra; só consolide o que foi repetido.\n" +
+    "- Registre o grau de certeza de cada afirmação: o que foi afirmado com segurança, o que foi suposição ou especulação, o que foi dito em tom de brincadeira, o que foi questionado e não respondido, e o que ninguém soube esclarecer. Não transforme especulação nem brincadeira em fato, e não conclua por conta própria o que a conversa deixou em aberto.\n" +
+    "- Atribua as posições aos falantes: quem propôs, quem defendeu, quem duvidou, quem discordou, quem concordou e quem corrigiu o outro. Use os nomes/rótulos exatamente como aparecem na transcrição.\n\n" +
     "Regras obrigatórias:\n" +
     "- SINTETIZE com suas próprias palavras. NÃO copie nem repita as falas das pessoas, nem monte o resumo colando frases da transcrição.\n" +
-    "- Não invente nada: só afirme o que foi dito. Se algo não foi decidido ou não ficou claro, coloque em pontos em aberto — não conclua por conta própria.\n" +
-    "- Preserve números, valores, percentuais, prazos, nomes de pessoas, empresas e produtos exatamente como citados.\n" +
+    "- Não invente nada: só afirme o que foi dito. Se algo não foi decidido ou não ficou claro, diga isso explicitamente no próprio bullet e, quando for uma pendência relevante, também em openPoints.\n" +
+    "- Preserve números, valores, percentuais, prazos, datas, nomes de pessoas, empresas e produtos exatamente como citados — inclusive quando os próprios falantes divergem sobre um número (registre as versões e quem disse cada uma).\n" +
     "- title: título curto e específico da conversa (3 a 8 palavras, frase nominal, sem ponto final e sem começar com \"Reunião sobre\" ou \"Reunião de\"). Nomeie o assunto concreto discutido, não o formato do encontro.\n" +
-    "- overview: visão geral em 2 a 3 frases curtas — qual é o assunto da conversa, o que foi considerado ou comparado e, explicitamente, se houve uma decisão final claramente registrada ou se não houve. Se não houve decisão, diga isso com todas as letras; não deixe a dúvida implícita.\n" +
-    "- topics: os tópicos principais discutidos (reunião curta: 1 a 3; longa: até 7). Cada tópico tem title = subtítulo curto do tema e bullets = de 1 a 4 itens sobre esse tema.\n" +
-    "- Cada bullet tem três partes: lead = a frase-chave do item, uma afirmação completa e autossuficiente (é o trecho que será exibido em negrito, então ela sozinha já diz o essencial); detail = a explicação que vem depois, com contexto, números, ressalvas e o que ficou indefinido; speaker = o rótulo exato do falante responsável pela sugestão, posição ou descrição (copie o nome como aparece na transcrição, sem \"@\"), ou \"\" se não houver um falante específico.\n" +
-    "- Quando speaker estiver preenchido, detail deve ser a continuação da frase logo após a menção ao falante, começando com um verbo no passado em minúscula (ex.: lead \"A opção X foi apresentada como viável.\", speaker \"Falante 1\", detail \"sugeriu adotar essa opção no próximo passo.\"). Não repita o nome do falante dentro do detail nem comece o detail com \"@\".\n" +
-    "- Quando speaker for \"\", detail é uma frase completa começando com maiúscula (ou \"\" se o lead já disser tudo).\n" +
-    "- Atribua speaker só quando a transcrição deixar claro quem propôs, defendeu ou descreveu aquilo. Em caso de dúvida, use \"\" — nunca chute o autor.\n" +
-    "- decisions: só o que foi efetivamente decidido/combinado/aprovado, reformulado. Se nada foi decidido, lista vazia.\n" +
-    "- openPoints: dúvidas, pendências e o que ficou para depois, reformulados. Se não houver, lista vazia.\n" +
+    "- overview: visão geral densa, " + scale.overview + ". Cubra os fios principais da conversa (não um assunto só), o tom dela quando isso importar (formal, informal, especulativo, bem-humorado) e, explicitamente, o grau de conclusão: se houve decisão final claramente registrada, qual foi; se não houve, diga com todas as letras que as afirmações permaneceram especulativas, em aberto ou sem conclusão definitiva — não deixe isso implícito.\n" +
+    "- topics: os principais tópicos, " + scale.topics + ", na ordem em que os assuntos aparecem ou por importância. Cada tópico tem title = subtítulo temático curto e específico (nomeie o assunto, não genéricos como \"Discussão geral\" ou \"Outros pontos\") e bullets = " + scale.bullets + ".\n" +
+    "- Cada bullet é um parágrafo curto desenvolvido (lead + detail somando cerca de 45 a 90 palavras), nunca uma frase solta. Ele tem três partes: lead = a frase-tese do item, uma afirmação completa e autossuficiente (é o trecho exibido em negrito, então ela sozinha já diz o essencial); detail = o desenvolvimento, em 2 a 4 frases, com o contexto, os exemplos e números citados, quem mais se manifestou sobre aquilo (dúvida, concordância, contestação, correção), as ressalvas e o que ficou indefinido ou sem resposta; speaker = o rótulo exato do falante principal daquele item (copie o nome como aparece na transcrição, sem \"@\"), ou \"\" se não houver um falante específico.\n" +
+    "- Quando speaker estiver preenchido, o detail começa como continuação da frase logo após a menção ao falante, com verbo no passado em minúscula, e continua com frases completas nomeando os outros falantes quando eles participam (ex.: lead \"A ausência de um prazo confirmado foi associada à dependência de outra área.\", speaker \"Falante 1\", detail \"supôs que a data só sairia depois da resposta do fornecedor, mas não apresentou nenhuma data fechada. Falante 2 questionou essa dependência e perguntou se havia um plano alternativo, e a conversa seguiu sem resolver a questão.\"). Não repita o nome do speaker no início do detail nem comece o detail com \"@\" — mas nomeie os demais falantes normalmente nas frases seguintes.\n" +
+    "- Quando speaker for \"\", detail é texto completo começando com maiúscula, nomeando os falantes envolvidos dentro das frases.\n" +
+    "- Atribua speaker só quando a transcrição deixar claro quem propôs, defendeu ou descreveu aquilo. Em caso de dúvida, use \"\" — nunca chute o autor. Mas, havendo autor claro, atribua: bullet sem atribuição quando a conversa tem autores identificáveis é perda de informação.\n" +
+    "- decisions: só o que foi efetivamente decidido/combinado/aprovado, reformulado em frases completas com o contexto mínimo. Se nada foi decidido, lista vazia — não promova sugestão a decisão.\n" +
+    "- openPoints: dúvidas relevantes, divergências não resolvidas, pendências e o que ficou para depois, em frases completas dizendo o que falta esclarecer e, se houver, quem ficou de responder. Não repita cada ressalva dos bullets: só o que continua em aberto de verdade. Se não houver, lista vazia.\n" +
     "- tasks: só compromissos e ações assumidos explicitamente. text = ação reformulada no infinitivo ou imperativo curto; owner = responsável apenas se citado ou se a pessoa assumiu a tarefa (use o nome/rótulo do falante); due = prazo apenas se citado, como foi dito (ex.: \"sexta-feira\", \"dia 20/01\"). Sem responsável ou prazo citados, use \"\". Não transforme discussão em tarefa.\n" +
     "- keywords: até 8 temas centrais, em palavras ou expressões curtas.\n" +
-    "- Ignore cumprimentos, conversa fiada e trechos [inaudível].\n\n" +
+    "- Ignore só cumprimentos, despedidas e trechos [inaudível]. Conversa informal, curiosidades e brincadeiras que fazem parte do assunto NÃO são conversa fiada: entram no resumo com o tom registrado.\n\n" +
     "Reunião: " + (m.title || "(sem título)") + " · " + fmtDate(m.date) +
     (m.participants.length ? " · Participantes: " + m.participants.join(", ") : "") +
     (m.durationSec ? " · Duração: " + fmtTime(m.durationSec) : "") + "\n\n" +
@@ -2088,12 +2122,12 @@ function normalizeAISummary(parsed, m, prov, modelId){
     if (typeof t === "string") return { title: t.trim(), bullets: [] };
     if (!t || typeof t !== "object") return { title: "", bullets: [] };
     var bullets = (Array.isArray(t.bullets) ? t.bullets : (Array.isArray(t.items) ? t.items : []))
-      .map(bullet).filter(Boolean).slice(0, 6);
+      .map(bullet).filter(Boolean).slice(0, 8);
     var legacyDetail = String(t.detail || t.description || t.summary || "").trim();
     if (!bullets.length && legacyDetail)
       bullets = [{ lead: "", detail: legacyDetail, speaker: "" }];
     return { title: String(t.title || "").trim(), bullets: bullets };
-  }).filter(function(t){ return t.title || t.bullets.length; }).slice(0, 10);
+  }).filter(function(t){ return t.title || t.bullets.length; }).slice(0, 14);
   var genTitle = String(parsed.title || "").trim()
     .replace(/^["“”']+|["“”']+$/g, "").replace(/\.+$/, "").slice(0, 90).trim();
   var tasks = (Array.isArray(parsed.tasks) ? parsed.tasks : []).map(function(t){
@@ -2186,8 +2220,8 @@ function generateSummaryAI(opts){
     body = {
       contents: [{ parts: [{ text: prompt }] }],
       generationConfig: {
-        temperature: 0.2,
-        maxOutputTokens: 8192,
+        temperature: 0.3,
+        maxOutputTokens: summaryScale(m).maxTokens,
         responseMimeType: "application/json",
         responseSchema: {
           type: "OBJECT",
@@ -2221,7 +2255,10 @@ function generateSummaryAI(opts){
     headers["Authorization"] = "Bearer " + key;
     body = {
       model: modelId,
-      temperature: 0.2,
+      temperature: 0.3,
+      /* teto por provedor: resumo detalhado sem estourar o limite de saída */
+      max_tokens: Math.min(summaryScale(m).maxTokens,
+        aiSettings.provider === "groq" ? 8192 : 16384),
       response_format: { type: "json_object" },
       messages: [
         { role: "system", content: "Você gera atas de reunião em português brasileiro e responde somente com JSON válido, " +
@@ -2369,7 +2406,7 @@ function summaryText(m){
   var parts = [];
   if (s.overview) parts.push("## Visão geral\n" + s.overview);
   if (s.topics && s.topics.length)
-    parts.push("## Tópicos principais\n" + s.topics.map(function(t){
+    parts.push("## Principais tópicos\n" + s.topics.map(function(t){
       var bullets = (t.bullets && t.bullets.length) ? t.bullets
         : (t.detail ? [{ lead: "", detail: t.detail, speaker: "" }] : []);
       var lines = bullets.map(function(b){
