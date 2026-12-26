@@ -58,7 +58,8 @@ button,input,select{min-height:44px}
 .btn[hidden]{display:none!important}
 
 /* ---------- layout ---------- */
-.layout{display:grid;grid-template-columns:1fr;gap:18px;align-items:start}
+.layout{display:grid;grid-template-columns:minmax(0,1fr);gap:18px;align-items:start}
+.layout>*{min-width:0}
 @media(min-width:980px){
   .layout{grid-template-columns:330px minmax(0,1fr)}
   aside.library{order:-1;position:sticky;top:16px}
@@ -96,9 +97,14 @@ p.hint{margin:0;color:var(--muted);font-size:.9rem}
 .title-input:focus{outline:none;border-bottom-color:var(--gold)}
 .meta-grid{display:grid;grid-template-columns:1fr;gap:12px;margin-top:14px}
 @media(min-width:680px){.meta-grid{grid-template-columns:1fr 190px 150px}}
-label.field{display:block;font-size:.8rem;font-weight:600;color:var(--muted);letter-spacing:.02em}
+@media(max-width:679px){
+  .meta-grid{grid-template-columns:minmax(0,1fr) minmax(0,1fr)}
+  .meta-grid label:first-child{grid-column:1/-1}
+  .stat{padding:5px 10px;font-size:.8rem}
+}
+label.field{display:block;font-size:.8rem;font-weight:600;color:var(--muted);letter-spacing:.02em;min-width:0}
 label.field input,label.field select{
-  display:block;width:100%;margin-top:5px;background:var(--bg2);border:1px solid var(--line);
+  display:block;width:100%;max-width:100%;min-width:0;margin-top:5px;background:var(--bg2);border:1px solid var(--line);
   border-radius:10px;padding:10px 12px;font-size:.95rem;color:var(--ink);
 }
 .stats{display:flex;gap:8px;flex-wrap:wrap;margin-top:16px}
@@ -137,15 +143,31 @@ audio{width:100%;margin-top:16px}
 .audio-row .fname{color:var(--muted);font-size:.85rem;font-family:"IBM Plex Mono",monospace;overflow-wrap:anywhere}
 
 /* ---------- tabs ---------- */
-.tabs{display:flex;gap:6px;flex-wrap:wrap;margin:18px 0 0}
-.tab{
-  border:1px solid var(--line);background:var(--panel);border-bottom:none;
-  border-radius:12px 12px 0 0;padding:11px 18px;font-weight:600;font-size:.95rem;color:var(--muted);min-height:46px;
+.tabs{
+  position:sticky;top:0;z-index:30;display:flex;gap:6px;flex-wrap:nowrap;
+  overflow-x:auto;scrollbar-width:none;-webkit-overflow-scrolling:touch;
+  margin:18px -16px 0;padding:8px 16px 0;background:var(--bg);
 }
+.tabs::-webkit-scrollbar{display:none}
+.tab{
+  flex:0 0 auto;white-space:nowrap;
+  border:1px solid var(--line);background:var(--panel);border-bottom:none;
+  border-radius:12px 12px 0 0;padding:11px 16px;font-weight:600;font-size:.95rem;color:var(--muted);min-height:46px;
+}
+.tab .count[hidden]{display:none}
+.rec-dot{display:inline-block;width:9px;height:9px;border-radius:50%;background:var(--red);margin-left:7px;vertical-align:1px;animation:pulse 1.6s ease-in-out infinite}
+.rec-dot[hidden]{display:none}
+.rec-dot.paused{background:var(--gold);animation:none}
+@media(prefers-reduced-motion:reduce){.rec-dot{animation:none}}
+@media(min-width:980px){.tab-library{display:none}}
 .tab.on{color:var(--ink);background:var(--panel2);box-shadow:inset 0 3px 0 var(--gold)}
 .tab .count{font-family:"IBM Plex Mono",monospace;font-size:.78rem;background:var(--blue-deep);color:#BFD6FF;border-radius:999px;padding:1px 8px;margin-left:6px}
 [data-theme="light"] .tab .count{background:#DCE8FB;color:#0F2461}
 .tabbody{background:var(--panel2);border:1px solid var(--line);border-radius:0 var(--radius) var(--radius) var(--radius);padding:20px;box-shadow:var(--shadow)}
+.tabbody .recorder,.tabbody .ai-panel{margin:0;padding:0;background:transparent;border:none;box-shadow:none}
+.tabbody .library{background:transparent;border:none;box-shadow:none}
+.tabbody .library .pad{padding:0}
+.tabbody .library h2.sec{display:none}
 .view{display:none}
 .view.on{display:block}
 
@@ -209,7 +231,7 @@ details.paste textarea{width:100%;margin-top:12px;background:var(--bg2);border:1
 .excerpt .ref{font-family:"IBM Plex Mono",monospace;font-size:.78rem;color:var(--gold);display:block;margin-bottom:4px}
 .excerpt p{margin:0;overflow-wrap:anywhere}
 
-.export-row{display:flex;gap:8px;flex-wrap:wrap;margin-top:18px}
+.export-row{display:flex;gap:8px;flex-wrap:wrap;margin-top:22px;border-top:1px solid var(--line);padding-top:16px}
 .toast{
   position:fixed;left:50%;bottom:calc(22px + max(env(safe-area-inset-bottom,0px),var(--bottom-padding,0px)));
   transform:translateX(-50%) translateY(20px);background:var(--blue-deep);color:#fff;
@@ -232,6 +254,7 @@ details.paste textarea{width:100%;margin-top:12px;background:var(--bg2);border:1
 .recover h3{margin:0 0 6px;font-size:1rem}
 .recover p{margin:0 0 10px;color:var(--muted);font-size:.92rem}
 .recover textarea{width:100%;background:var(--bg2);border:1px solid var(--line);border-radius:10px;padding:11px 13px;min-height:110px;resize:vertical}
+.recover audio{margin:2px 0 12px}
 .recover .path{margin-top:14px;padding-top:14px;border-top:1px solid var(--line)}
 .recover .path:first-of-type{border-top:none;padding-top:0}
 .recover .path b.t{display:block;margin-bottom:6px}
@@ -308,7 +331,7 @@ input[type=file]{display:none}
     </button>
   </div>
 
-  <div class="layout">
+  <div class="layout" id="layout">
     <!-- ======== DETAIL ======== -->
     <main>
       <section class="panel pad" aria-label="Reunião atual">
@@ -331,6 +354,19 @@ input[type=file]{display:none}
         <div class="stats" id="mStats"></div>
       </section>
 
+      <nav class="tabs" id="tabBar" role="tablist" aria-label="Seções da reunião">
+        <button class="tab on" type="button" data-view="record" role="tab" aria-selected="true">Gravar<span class="rec-dot" id="recDot" hidden></span></button>
+        <button class="tab" type="button" data-view="ai" role="tab" aria-selected="false">IA<span class="count" id="aiBadge" hidden>!</span></button>
+        <button class="tab" type="button" data-view="transcript" role="tab" aria-selected="false">Transcrição<span class="count" id="countSeg">0</span></button>
+        <button class="tab" type="button" data-view="summary" role="tab" aria-selected="false">Resumo</button>
+        <button class="tab" type="button" data-view="tasks" role="tab" aria-selected="false">Tarefas<span class="count" id="countTask">0</span></button>
+        <button class="tab" type="button" data-view="ask" role="tab" aria-selected="false">Perguntar</button>
+        <button class="tab tab-library" type="button" data-view="library" role="tab" aria-selected="false">Reuniões</button>
+      </nav>
+
+      <div class="tabbody">
+        <!-- RECORD -->
+        <section class="view on" id="view-record">
       <section class="panel recorder" aria-label="Gravador">
         <div class="rec-row">
           <button class="rec-btn" id="btnRec" type="button" aria-label="Gravar reunião">
@@ -370,7 +406,10 @@ input[type=file]{display:none}
         </div>
         <input type="file" id="fileAudio" accept="audio/*">
       </section>
+        </section>
 
+        <!-- AI -->
+        <section class="view" id="view-ai">
       <section class="panel ai-panel" id="aiPanel" aria-label="Transcrição com IA">
         <h2 class="sec">Transcrição com IA</h2>
         <p class="hint">O caminho principal: envie o áudio gravado ou importado para a API e receba a transcrição com tempos, sem depender do reconhecimento de voz do navegador (que falhou com erro “network”). Depois é só identificar os falantes e gerar o resumo.</p>
@@ -418,17 +457,10 @@ input[type=file]{display:none}
         <div class="ai-error" id="aiError" role="alert"></div>
         <div class="ai-ok" id="aiOk" role="status"></div>
       </section>
+        </section>
 
-      <nav class="tabs" role="tablist" aria-label="Seções da reunião">
-        <button class="tab on" type="button" data-view="transcript" role="tab">Transcrição<span class="count" id="countSeg">0</span></button>
-        <button class="tab" type="button" data-view="summary" role="tab">Resumo</button>
-        <button class="tab" type="button" data-view="tasks" role="tab">Tarefas<span class="count" id="countTask">0</span></button>
-        <button class="tab" type="button" data-view="ask" role="tab">Perguntar à nota</button>
-      </nav>
-
-      <div class="tabbody">
         <!-- TRANSCRIPT -->
-        <section class="view on" id="view-transcript">
+        <section class="view" id="view-transcript">
           <div class="interim" id="interim"></div>
           <div id="recoverBox"></div>
           <div id="speakerTools"></div>
@@ -459,6 +491,15 @@ input[type=file]{display:none}
             <button class="btn" id="btnCopySummary" type="button">Copiar resumo</button>
           </div>
           <div id="summaryBox"></div>
+          <div class="export-row">
+            <button class="btn" id="btnExportMd" type="button">
+              <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 3v12m0 0l-4.5-4.5M12 15l4.5-4.5M4 20h16"/></svg>
+              Baixar ata (.md)
+            </button>
+            <button class="btn" id="btnExportTxt" type="button">Baixar ata (.txt)</button>
+            <button class="btn" id="btnCopyAll" type="button">Copiar ata</button>
+            <button class="btn danger ghost" id="btnDelete" type="button">Excluir reunião</button>
+          </div>
         </section>
 
         <!-- TASKS -->
@@ -481,21 +522,13 @@ input[type=file]{display:none}
           </form>
           <div class="answer" id="askAnswer"></div>
         </section>
-      </div>
-
-      <div class="export-row">
-        <button class="btn" id="btnExportMd" type="button">
-          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 3v12m0 0l-4.5-4.5M12 15l4.5-4.5M4 20h16"/></svg>
-          Baixar ata (.md)
-        </button>
-        <button class="btn" id="btnExportTxt" type="button">Baixar ata (.txt)</button>
-        <button class="btn" id="btnCopyAll" type="button">Copiar ata</button>
-        <button class="btn danger ghost" id="btnDelete" type="button">Excluir reunião</button>
+        <!-- LIBRARY (celular: a biblioteca vira aba; no desktop fica lateral) -->
+        <section class="view" id="view-library"><div id="librarySlot"></div></section>
       </div>
     </main>
 
     <!-- ======== LIBRARY ======== -->
-    <aside class="library panel" aria-label="Minhas reuniões">
+    <aside class="library panel" id="libraryPanel" aria-label="Minhas reuniões">
       <div class="pad">
         <h2 class="sec">Minhas reuniões</h2>
         <p class="hint">Nesta sessão. Baixe o backup para guardar e importar depois.</p>
@@ -512,7 +545,7 @@ input[type=file]{display:none}
   </div>
 
   <footer>
-    <span>Anotações de Reuniões · v1.2</span>
+    <span>Anotações de Reuniões · v1.3</span>
     <span id="speechNote"></span>
   </footer>
 </div>
@@ -631,6 +664,8 @@ function renderStats(){
     '<span class="stat">Tarefas abertas <b>'+open+'</b></span>';
   $("countSeg").textContent = m.segments.length;
   $("countTask").textContent = open;
+  var aiBadge = $("aiBadge");
+  if (aiBadge) aiBadge.hidden = !(m.audioBlob && !m.segments.length);
 }
 function speakerOptions(extra){
   var m = cur(), opts = ["Falante 1", "Eu"];
@@ -715,6 +750,7 @@ function renderLibrary(){
       currentId = btn.getAttribute("data-open");
       currentSpeaker = "Falante 1"; deleteArmed = false; syncDeleteBtn();
       renderAll();
+      if ($("view-library").classList.contains("on")) switchTab("record");
       window.scrollTo({top:0, behavior:"smooth"});
     });
   });
@@ -730,7 +766,7 @@ function renderSegments(){
   var m = cur(), box = $("segments");
   if (!m.segments.length){
     box.innerHTML = '<div class="empty">A transcrição aparece aqui.<br>Grave pelo microfone, adicione falas manualmente ou cole uma transcrição pronta abaixo.' +
-      (m.audioUrl ? '<br><b>Você já tem um áudio salvo nesta reunião</b> — toque em “Transcrever com IA” acima para transformar o áudio em texto.' : '') +
+      (m.audioUrl ? '<br><b>Você já tem um áudio salvo nesta reunião</b> — toque em “Transcrever com IA”, na aba IA, para transformar o áudio em texto.' : '') +
       '</div>';
   } else {
     box.innerHTML = m.segments.map(function(s,i){
@@ -878,15 +914,16 @@ function renderRecover(){
         'O áudio não se perdeu: transcreva com IA (caminho 1) e depois gere o resumo normalmente.</p>'
       : '<p>Use para transcrever de novo ou complementar o que faltou.</p>') +
     '<div class="path"><b class="t">1 · Transcrever com IA (recomendado)</b>' +
-      '<p>Envia este áudio para o provedor escolhido no painel <b>Transcrição com IA</b> — Google Gemini ' +
+      '<p>Envia este áudio para o provedor escolhido na aba <b>IA</b> — Google Gemini ' +
       '(camada gratuita, separa os falantes), Groq Whisper ou OpenAI — e cria as falas com tempos. ' +
       'O áudio sai do aparelho para o provedor; em reunião sigilosa, avalie antes.</p>' +
       '<div class="row-btns">' +
         '<button class="btn small gold" type="button" id="btnRecoverAI">Transcrever com IA agora</button>' +
       '</div></div>' +
     '<div class="path"><b class="t">2 · Ouvir e digitar</b>' +
-      '<p>Toque o áudio no player acima (dá para reduzir a velocidade), digite ou cole o que foi falado ' +
+      '<p>Toque o áudio no player aqui embaixo, digite ou cole o que foi falado ' +
       'e use “Inserir tempo” para marcar o momento. Linhas como <span style="font-family:\'IBM Plex Mono\',monospace">[00:12] Fran: texto</span> já entram com falante identificado.</p>' +
+      '<audio id="recoverPlayer" controls src="' + m.audioUrl + '"></audio>' +
       '<textarea id="recoverText" placeholder="Digite aqui o que foi falado no áudio…"></textarea>' +
       '<div class="row-btns">' +
         '<button class="btn small" type="button" id="btnInsertTime">Inserir tempo atual do áudio</button>' +
@@ -906,7 +943,8 @@ function renderRecover(){
   if (ta && prevText) ta.value = prevText;
   $("btnRecoverAI").addEventListener("click", aiRecoverAction);
   $("btnInsertTime").addEventListener("click", function(){
-    var p = $("audioPlayer"), t = p ? p.currentTime : 0;
+    var rp = $("recoverPlayer"), p = $("audioPlayer");
+    var t = (rp && rp.currentTime > 0) ? rp.currentTime : (p ? p.currentTime : 0);
     var stamp = "[" + fmtTime(t) + "] ";
     var start = ta.selectionStart || ta.value.length;
     ta.value = ta.value.slice(0,start) + stamp + ta.value.slice(ta.selectionEnd || start);
@@ -941,6 +979,8 @@ function startPlaybackTranscription(){
   if (rec.state !== "idle"){ toast("Encerre a gravação antes de transcrever o áudio."); return; }
   var p = $("audioPlayer");
   if (!p){ toast("Nenhum áudio nesta reunião para transcrever."); return; }
+  var rp = $("recoverPlayer");
+  if (rp) rp.pause();
   playback.active = true;
   playback.segAtStart = cur().segments.length;
   recog.captured = 0; recog.fatal = false; recog.lastError = ""; recog.errors = 0;
@@ -1158,16 +1198,15 @@ function getAIKey(){
   return aiSettings.keys[aiSettings.provider] || "";
 }
 function scrollToAIPanel(focusKey){
-  var panel = $("aiPanel");
-  if (panel) panel.scrollIntoView({ behavior: "smooth", block: "start" });
-  if (focusKey) setTimeout(function(){ $("aiKey").focus(); }, 450);
+  switchTab("ai");
+  if (focusKey) setTimeout(function(){ $("aiKey").focus(); }, 250);
 }
 function aiRecoverAction(){
   if (!getAIKey()){
     scrollToAIPanel(true);
     setAIError("Cole e salve sua chave de " + aiProvider().label + " para transcrever com IA. " +
       "A Groq tem plano gratuito sem cartão — o link para criar a chave está logo acima do campo.");
-    toast("Falta a chave de API. Cole no painel Transcrição com IA.");
+    toast("Falta a chave de API. Cole na aba IA.");
     return;
   }
   scrollToAIPanel(false);
@@ -1770,9 +1809,9 @@ function renderSummary(){
   if (!s){
     if (!m.segments.length && m.audioUrl){
       box.innerHTML = '<div class="empty">Ainda não há transcrição para resumir — mas o áudio desta reunião está salvo.<br>' +
-        'Toque em <b>Transcrever com IA</b> no painel acima (Gemini, Groq ou OpenAI), ou use a recuperação na aba Transcrição. ' +
+        'Toque em <b>Transcrever com IA</b> na aba IA (Gemini, Groq ou OpenAI), ou use a recuperação na aba Transcrição. ' +
         'Depois volte aqui e gere o resumo.<br><br>' +
-        '<button class="btn small gold" type="button" data-goto="transcript">Ir para a transcrição</button></div>';
+        '<button class="btn small gold" type="button" data-goto="ai">Ir para a aba IA</button></div>';
     } else if (!m.segments.length){
       box.innerHTML = '<div class="empty">Nenhum resumo ainda.<br>Grave uma reunião ou cole uma transcrição na aba Transcrição, depois toque em “Gerar resumo e tarefas”.</div>';
     } else {
@@ -1900,6 +1939,11 @@ function setRecUI(){
   $("btnMarker").disabled = !recording;
   $("btnStop").disabled = !recording;
   $("btnRec").disabled = recording;
+  var dot = $("recDot");
+  if (dot){
+    dot.hidden = !recording;
+    dot.className = "rec-dot" + (rec.state==="paused" ? " paused" : "");
+  }
 }
 function setStatus(html){ $("recStatus").innerHTML = html; }
 function tickTimer(){
@@ -1936,7 +1980,7 @@ function updateDiag(){
     level = "error";
     html = "<b>Transcrição ao vivo indisponível neste navegador.</b> " +
       "O reconhecimento de voz funciona no Chrome/Edge (celular e computador). " +
-      "O áudio grava normalmente aqui; depois, transcreva com IA (Gemini, Groq ou OpenAI) no painel abaixo.";
+      "O áudio grava normalmente aqui; depois, transcreva com IA (Gemini, Groq ou OpenAI) na aba IA.";
   } else if (!window.isSecureContext){
     level = "error";
     html = "<b>Transcrição ao vivo bloqueada:</b> a página não está em contexto seguro (HTTPS), " +
@@ -1947,7 +1991,7 @@ function updateDiag(){
       ' <span class="mono">(' + esc(recog.lastError) + ')</span>. ' +
       (rec.state !== "idle"
         ? "O <b>áudio continua gravando</b> normalmente. Ao encerrar, toque em <b>Transcrever com IA</b>."
-        : "Confira a permissão de microfone do navegador/app e tente gravar de novo — ou transcreva o áudio salvo com IA, no painel abaixo.");
+        : "Confira a permissão de microfone do navegador/app e tente gravar de novo — ou transcreva o áudio salvo com IA, na aba IA.");
   } else if (rec.state === "recording" || playback.active){
     var silentFor = (Date.now() - Math.max(recog.startedAt, recog.lastResultAt)) / 1000;
     if (recog.captured === 0 && silentFor > 15){
@@ -2193,8 +2237,8 @@ function finishRecording(){
     /* áudio salvo, transcrição vazia: explica e leva à recuperação */
     setStatus("Gravação encerrada e <b>áudio salvo</b>, mas a transcrição ao vivo não capturou falas" +
       (recog.lastError ? " (erro: " + esc(recog.lastError) + " — " + esc(recog.lastErrorMsg) + ")" : "") +
-      ". Toque em Transcrever com IA (painel abaixo do gravador) para gerar o texto do áudio salvo.");
-    switchTab("transcript");
+      ". Toque em Transcrever com IA, na aba IA, para gerar o texto do áudio salvo.");
+    switchTab("ai");
     toast("Áudio salvo, sem transcrição. Toque em Transcrever com IA.");
   } else {
     setStatus("Gravação encerrada. Confira os falantes na aba Transcrição e gere o resumo na aba Resumo.");
@@ -2282,7 +2326,7 @@ $("btnTheme").addEventListener("click", function(){
 });
 $("btnNew").addEventListener("click", function(){
   if (rec.state!=="idle"){ toast("Encerre a gravação antes de criar outra reunião."); return; }
-  newMeeting(); deleteArmed = false; syncDeleteBtn(); renderAll();
+  newMeeting(); deleteArmed = false; syncDeleteBtn(); renderAll(); switchTab("record");
   setStatus("Toque no microfone para gravar e transcrever ao vivo.");
   $("mTitle").focus();
   window.scrollTo({top:0, behavior:"smooth"});
@@ -2312,15 +2356,40 @@ $("quickNoteForm").addEventListener("submit", function(ev){
 
 function switchTab(view){
   Array.prototype.forEach.call(document.querySelectorAll(".tab"), function(t){
-    t.classList.toggle("on", t.getAttribute("data-view") === view);
+    var on = t.getAttribute("data-view") === view;
+    t.classList.toggle("on", on);
+    t.setAttribute("aria-selected", on ? "true" : "false");
   });
   Array.prototype.forEach.call(document.querySelectorAll(".view"), function(v){
     v.classList.toggle("on", v.id === "view-" + view);
   });
+  var tab = document.querySelector('.tab[data-view="' + view + '"]');
+  if (tab && tab.scrollIntoView) tab.scrollIntoView({ block:"nearest", inline:"nearest" });
+  /* se a barra de abas ficou acima da tela (rolagem longa), volta até ela */
+  var bar = $("tabBar");
+  if (bar){
+    var top = bar.getBoundingClientRect().top;
+    if (top < 0) window.scrollTo({ top: window.scrollY + top, behavior:"auto" });
+  }
 }
 Array.prototype.forEach.call(document.querySelectorAll(".tab"), function(tab){
   tab.addEventListener("click", function(){ switchTab(tab.getAttribute("data-view")); });
 });
+/* biblioteca: aba no celular, lateral fixa no desktop */
+var libraryMq = window.matchMedia("(max-width: 979px)");
+function placeLibrary(){
+  var panel = $("libraryPanel"), slot = $("librarySlot");
+  if (!panel || !slot) return;
+  if (libraryMq.matches){
+    if (panel.parentNode !== slot) slot.appendChild(panel);
+  } else {
+    var layout = $("layout");
+    if (panel.parentNode !== layout) layout.appendChild(panel);
+    if ($("view-library").classList.contains("on")) switchTab("record");
+  }
+}
+if (libraryMq.addEventListener) libraryMq.addEventListener("change", placeLibrary);
+placeLibrary();
 $("mLang").addEventListener("change", updateDiag);
 
 $("addSegForm").addEventListener("submit", function(ev){
@@ -2364,7 +2433,7 @@ $("fileAudio").addEventListener("change", function(){
   };
   probe.src = m.audioUrl;
   renderAudio(); renderSegments();
-  switchTab("transcript");
+  switchTab("ai");
   toast("Áudio importado. Toque em “Transcrever com IA” para gerar a transcrição (Gemini, Groq ou OpenAI).");
 });
 
