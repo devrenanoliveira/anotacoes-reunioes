@@ -3389,7 +3389,13 @@ function beginRecording(recordStream){
       if (!mime && MediaRecorder.isTypeSupported && MediaRecorder.isTypeSupported(c)) mime = c;
     });
     rec.recorder = new MediaRecorder(recordStream, mime ? {mimeType:mime} : undefined);
-    rec.recorder.ondataavailable = function(ev){ if (ev.data && ev.data.size) rec.chunks.push(ev.data); };
+    var meeting = cur(), n = 0;
+    holdRecLock(meeting.id);
+    rec.recorder.ondataavailable = function(ev){
+      if (!ev.data || !ev.data.size) return;
+      rec.chunks.push(ev.data);
+      saveChunk(meeting, n++, ev.data);
+    };
     rec.recorder.onstop = finishRecording;
     rec.recorder.start(1000);
   }
@@ -3576,7 +3582,10 @@ function finishRecording(){
     m.audioUrl = URL.createObjectURL(m.audioBlob);
     var ext = type.indexOf("mp4") >= 0 ? "mp4" : type.indexOf("ogg") >= 0 ? "ogg" : "webm";
     m.audioName = "gravacao-" + slugName(m) + "." + ext;
+    done[m.id] = true;
+    save();
   }
+  releaseRecLock();
   stopTracks(rec.stream);
   (rec.extraStreams || []).forEach(stopTracks);
   rec.extraStreams = [];
@@ -3997,7 +4006,7 @@ function record(m){
 function save(){
   if (!db) return;
   try{
-    var tx = db.transaction("meetings", "readwrite"), store = tx.objectStore("meetings"), live = {};
+    var tx = db.transaction(["meetings", "chunks"], "readwrite"), store = tx.objectStore("meetings"), live = {};
     meetings.forEach(function(m){
       live[m.id] = 1;
       var empty = !m.title && !m.audioBlob && !m.segments.length && !m.tasks.length && !m.participants.length;
@@ -4006,16 +4015,68 @@ function save(){
       if (saved[m.id] !== sig){ store.put(record(m)); saved[m.id] = sig; }
     });
     Object.keys(saved).forEach(function(id){ if (!live[id]){ store.delete(id); delete saved[id]; } });
+    var finished = Object.keys(done);
+    finished.forEach(function(id){ tx.objectStore("chunks").delete(chunksOf(id)); });
+    tx.oncomplete = function(){ finished.forEach(function(id){ delete done[id]; }); };
     tx.onabort = saveFailed;
   }catch(e){ saveFailed(); }
 }
+/* ---------- áudio em andamento: um registro por segundo, para sobreviver a queda ---------- */
+var done = {}, unlockRec = null;
+function chunksOf(id){ return IDBKeyRange.bound([id, 0], [id, Infinity]); }
+/* a trava impede que outra aba "recupere" uma gravação que ainda está viva */
+function holdRecLock(id){
+  if (navigator.locks) navigator.locks.request("rec-" + id, function(){
+    return new Promise(function(resolve){ unlockRec = resolve; });
+  });
+}
+function releaseRecLock(){ if (unlockRec){ unlockRec(); unlockRec = null; } }
+function saveChunk(m, n, data){
+  if (!db) return;
+  try{
+    var tx = db.transaction("chunks", "readwrite");
+    tx.objectStore("chunks").put({ mid: m.id, n: n, data: data, title: m.title, date: m.date,
+      createdAt: m.createdAt, sec: Math.round(elapsed()) });
+    tx.onabort = saveFailed;
+  }catch(e){ saveFailed(); }
+}
+function recoverChunks(){
+  var all = db.transaction("chunks").objectStore("chunks").getAll();
+  all.onsuccess = function(){
+    var byId = {};
+    all.result.forEach(function(c){ (byId[c.mid] = byId[c.mid] || []).push(c); });
+    Object.keys(byId).forEach(function(id){
+      function recover(){
+        var parts = byId[id].sort(function(a, b){ return a.n - b.n; }), last = parts[parts.length - 1];
+        var m = meetings.filter(function(x){ return x.id === id; })[0];
+        if (!m){ m = cleanMeeting(last); m.id = id; meetings.push(m); }
+        var type = parts[0].data.type || "audio/webm";
+        m.audioBlob = new Blob(parts.map(function(c){ return c.data; }), { type: type });
+        m.audioUrl = URL.createObjectURL(m.audioBlob);
+        m.audioName = "gravacao-recuperada." + (type.indexOf("mp4") >= 0 ? "mp4" : type.indexOf("ogg") >= 0 ? "ogg" : "webm");
+        m.durationSec = last.sec;
+        done[id] = true;
+        save(); renderLibrary();
+        toast("Recuperei uma gravação interrompida. Ela está na lista de reuniões.");
+      }
+      if (!navigator.locks) recover();
+      else navigator.locks.request("rec-" + id, { ifAvailable: true }, function(lock){ if (lock) recover(); });
+    });
+  };
+}
 function openStore(){
   if (!window.indexedDB){ saveFailed(); return; }
-  var req = indexedDB.open("anotacoes-reunioes", 1);
-  req.onupgradeneeded = function(){ req.result.createObjectStore("meetings", { keyPath: "id" }); };
+  var req = indexedDB.open("anotacoes-reunioes", 2);
+  req.onupgradeneeded = function(){
+    var names = req.result.objectStoreNames;
+    if (!names.contains("meetings")) req.result.createObjectStore("meetings", { keyPath: "id" });
+    if (!names.contains("chunks")) req.result.createObjectStore("chunks", { keyPath: ["mid", "n"] });
+  };
   req.onerror = saveFailed;
   req.onsuccess = function(){
-    var conn = req.result, all = conn.transaction("meetings").objectStore("meetings").getAll();
+    var conn = req.result;
+    conn.onversionchange = function(){ conn.close(); db = null; };
+    var all = conn.transaction("meetings").objectStore("meetings").getAll();
     all.onerror = saveFailed;
     all.onsuccess = function(){
       all.result.sort(function(a, b){ return b.createdAt - a.createdAt; }).forEach(function(m){
@@ -4025,6 +4086,7 @@ function openStore(){
       });
       db = conn;
       renderLibrary();
+      recoverChunks();
     };
   };
   if (navigator.storage && navigator.storage.persist) navigator.storage.persist();

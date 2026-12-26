@@ -39,7 +39,7 @@ Sem chave salva, o app gera um resumo simples no próprio aparelho.
 
 Limpar os dados do navegador apaga tudo. Baixe o backup e o áudio do que for importante.
 
-O áudio em gravação só é salvo ao encerrar: se o app fechar no meio, essa gravação se perde.
+Durante a gravação o áudio é salvo a cada segundo. Se o app fechar no meio, ele é recuperado na próxima abertura.
 
 ## Privacidade
 
