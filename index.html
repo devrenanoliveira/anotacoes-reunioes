@@ -991,11 +991,8 @@ var AI_PROVIDERS = {
       "a chave é separada, mas a camada gratuita costuma bastar para reuniões. As chaves clássicas começam com <b>AIza</b>.",
     privacyExtra: "Na camada gratuita do Gemini, o Google pode usar o conteúdo enviado para melhorar os produtos dele — para reunião sigilosa, prefira uma chave com faturamento ativo ou outro provedor. ",
     models: [
-      { id: "gemini-2.5-flash", label: "gemini-2.5-flash — recomendado, separa os falantes",
-        usdPerHour: 0.15, rateLabel: "grátis na camada gratuita (pago ≈ US$ 0,15/hora)",
-        diarize: true, minBillSec: 0, gemini: true },
-      { id: "gemini-2.5-flash-lite", label: "gemini-2.5-flash-lite — mais leve e barato",
-        usdPerHour: 0.04, rateLabel: "grátis na camada gratuita (pago ≈ US$ 0,04/hora)",
+      { id: "gemini-3.5-flash-lite", label: "gemini-3.5-flash-lite — recomendado, separa os falantes",
+        usdPerHour: 0.07, rateLabel: "grátis na camada gratuita (pago ≈ US$ 0,07/hora)",
         diarize: true, minBillSec: 0, gemini: true }
     ]
   },
@@ -1469,7 +1466,6 @@ function transcribeWithGemini(m, prov, model, key){
       generationConfig: {
         temperature: 0.1,
         maxOutputTokens: 65536,
-        thinkingConfig: { thinkingBudget: 0 },
         responseMimeType: "application/json",
         responseSchema: {
           type: "OBJECT",
