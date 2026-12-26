@@ -1102,9 +1102,15 @@ var AI_PROVIDERS = {
       "(Google AI Studio, com camada gratuita e sem cartão). <b>A assinatura Gemini Pro do app não inclui a API</b> — " +
       "a chave é separada, mas a camada gratuita costuma bastar para reuniões. As chaves clássicas começam com <b>AIza</b>.",
     privacyExtra: "Na camada gratuita do Gemini, o Google pode usar o conteúdo enviado para melhorar os produtos dele — para reunião sigilosa, prefira uma chave com faturamento ativo ou outro provedor. ",
-    summaryModel: null, /* usa o mesmo modelo de transcrição escolhido */
+    summaryModel: "gemini-3.8-flash", /* resumo usa o modelo geral forte (o especializado em transcrição não resume) */
     models: [
-      { id: "gemini-3.5-flash-lite", label: "gemini-3.5-flash-lite — recomendado, separa os falantes",
+      { id: "gemini-3.8-flash", label: "gemini-3.8-flash — recomendado, mais preciso e consistente",
+        usdPerHour: null, rateLabel: "grátis na camada gratuita (camada paga conforme o AI Studio)",
+        diarize: true, minBillSec: 0, gemini: true },
+      { id: "gemini-3.5-transcribe", label: "gemini-3.5-transcribe — especializado em transcrição (falantes e tempos)",
+        usdPerHour: null, rateLabel: "grátis na camada gratuita (camada paga conforme o AI Studio)",
+        diarize: true, minBillSec: 0, gemini: true, transcribeOnly: true },
+      { id: "gemini-3.5-flash-lite", label: "gemini-3.5-flash-lite — econômico, menos consistente",
         usdPerHour: 0.07, rateLabel: "grátis na camada gratuita (pago ≈ US$ 0,07/hora)",
         diarize: true, minBillSec: 0, gemini: true }
     ]
@@ -1151,6 +1157,16 @@ try {
   if (!aiSettings.models) aiSettings.models = {};
   if (!aiSettings.keys) aiSettings.keys = {};
 } catch (e) { /* localStorage indisponível: a chave vale só nesta sessão */ }
+/* Migração única: o flash-lite era o padrão antigo e transcrevia de forma
+   inconsistente (o mesmo áudio rendia 19 falas numa importação e 17 na
+   seguinte). Quem tinha ele salvo sobe para o gemini-3.8-flash; a flag
+   permite voltar ao flash-lite depois, sem ser migrado de novo. */
+if (!aiSettings.geminiFlashDefaultV2){
+  if (aiSettings.models.gemini === "gemini-3.5-flash-lite")
+    aiSettings.models.gemini = "gemini-3.8-flash";
+  aiSettings.geminiFlashDefaultV2 = true;
+  persistAISettings();
+}
 function persistAISettings(){
   try { localStorage.setItem(AI_STORAGE_KEY, JSON.stringify(aiSettings)); }
   catch (e) { /* sem localStorage, mantém em memória */ }
@@ -1180,6 +1196,7 @@ function audioDurationSec(){
 }
 function aiCostEstimate(durationSec){
   var model = aiModel();
+  if (model.usdPerHour == null) return null; /* preço não tabelado aqui: não inventar estimativa */
   var billed = Math.max(durationSec || 0, model.minBillSec || 0);
   return billed / 3600 * model.usdPerHour;
 }
@@ -1189,8 +1206,11 @@ function updateAICost(){
   var m = cur(), model = aiModel(), dur = audioDurationSec();
   var html = esc(aiProvider().label) + " · " + esc(model.id) + ": <b>" + esc(model.rateLabel) + "</b>";
   if (m.audioBlob && dur > 0){
-    html += " · este áudio (" + fmtTime(dur) + ", " + fmtBytes(m.audioBlob.size) + ") ≈ <b>" +
-      fmtUSD(aiCostEstimate(dur)) + "</b>" + (model.gemini ? " na camada paga (grátis dentro dos limites gratuitos)" : "");
+    var est = aiCostEstimate(dur);
+    html += " · este áudio (" + fmtTime(dur) + ", " + fmtBytes(m.audioBlob.size) + ")" +
+      (est != null
+        ? " ≈ <b>" + fmtUSD(est) + "</b>" + (model.gemini ? " na camada paga (grátis dentro dos limites gratuitos)" : "")
+        : (model.gemini ? " · grátis dentro dos limites gratuitos" : ""));
     if (m.audioBlob.size > 25*1024*1024)
       html += " · <b>arquivo acima de 25 MB</b> — pode passar do limite do provedor";
   } else if (m.audioBlob){
@@ -1447,7 +1467,7 @@ function geminiPrompt(m, chunk){
     "- Antes de responder, confira a cobertura: os segmentos precisam ir do início ao fim do áudio, sem buracos de vários segundos com fala omitida. Se faltar algum trecho, inclua-o.\n" +
     "- Se não houver fala nenhuma, devolva a lista de segmentos vazia.";
 }
-function geminiErrorText(prov, status, data, raw){
+function geminiErrorText(prov, status, data, raw, modelId){
   var err = data && data.error ? data.error : null;
   var detail = err
     ? (err.message || JSON.stringify(err)) +
@@ -1457,13 +1477,27 @@ function geminiErrorText(prov, status, data, raw){
   var hint = (status === 400 && /api key/i.test(detail))
       ? "\nConfira se a chave do AI Studio foi colada inteira."
     : status === 403 ? "\nA chave não tem permissão para este modelo/projeto, ou a API não está ativada nele. Confira no AI Studio."
-    : status === 404 ? "\nModelo não encontrado para esta chave. Troque o modelo no seletor acima."
+    : status === 404 ? "\nModelo " + (modelId || "") + " não encontrado para esta chave. Troque o modelo no seletor acima (o gemini-3.8-flash é o recomendado)."
     : status === 429 ? "\nLimite da camada gratuita atingido (ou falta de créditos). Aguarde o limite renovar, ative faturamento no projeto ou use Groq/OpenAI."
-    : status === 400 ? "\nConfira o formato do áudio (webm, mp3, m4a, ogg, wav, flac) e tente de novo."
+    : status === 400 ? "\nConfira o formato do áudio (webm, mp3, m4a, ogg, wav, flac). Se o erro citar o modelo " +
+        (modelId || "") + ", ele pode não aceitar este formato de pedido — troque para o gemini-3.8-flash no seletor acima."
     : "";
-  return "Erro da API " + prov.label + " (HTTP " + status + "): " + detail + hint;
+  return "Erro da API " + prov.label + " (HTTP " + status + ")" +
+    (modelId ? " no modelo " + modelId : "") + ": " + detail + hint;
 }
-function geminiTranscriptionBody(promptText, audioPart){
+function geminiTranscriptionBody(promptText, audioPart, model){
+  if (model && model.transcribeOnly){
+    /* modelo especializado em speech-to-text: pedido simples, sem schema
+       forçado (que ele pode recusar com 400); o formato pedido vai no texto
+       e o parse aceita JSON, linhas com tempo/falante ou palavras com tempos */
+    return {
+      contents: [{ parts: [{ text: promptText +
+        "\nFormato da resposta: JSON {\"segments\":[{\"start\":0,\"speaker\":\"Falante 1\",\"text\":\"...\"}]} " +
+        "com start em segundos. Se não puder responder em JSON, responda uma fala por linha no formato " +
+        "\"[mm:ss] Falante 1: texto\". Não inclua nenhum comentário fora da transcrição." }, audioPart] }],
+      generationConfig: { temperature: 0, maxOutputTokens: 65536 }
+    };
+  }
   return {
     contents: [{ parts: [{ text: promptText }, audioPart] }],
     generationConfig: {
@@ -1629,7 +1663,7 @@ function transcribeWithGeminiChunked(m, prov, model, key){
         return blobToBase64(wavChunkBlob(buffer, start, end)).then(function(b64){
           var body = geminiTranscriptionBody(
             geminiPrompt(m, { dur: end - start }),
-            { inlineData: { mimeType: "audio/wav", data: b64 } });
+            { inlineData: { mimeType: "audio/wav", data: b64 } }, model);
           var opts = {
             method: "POST",
             headers: { "Content-Type": "application/json", "x-goog-api-key": key },
@@ -1653,9 +1687,7 @@ function transcribeWithGeminiChunked(m, prov, model, key){
           var text = "";
           if (cand && cand.content && cand.content.parts)
             text = cand.content.parts.map(function(p){ return p.text || ""; }).join("");
-          var parsed = null;
-          try { parsed = JSON.parse(text); } catch (e) { /* formato em linhas abaixo */ }
-          var segs = parsed && Array.isArray(parsed.segments) ? parsed.segments : parseGeminiLines(text);
+          var segs = extractGeminiSegments(data, text);
           chunks.push({ offset: start, segments: segs });
         });
       });
@@ -1678,7 +1710,7 @@ function transcribeWithGeminiChunked(m, prov, model, key){
       fail("O Gemini bloqueou o processamento deste áudio (motivo: " + err.blocked + "). Tente outro provedor acima.",
            "O Gemini bloqueou este áudio. Veja o painel de IA.");
     } else if (err && typeof err.status === "number" && err.status > 0){
-      fail(geminiErrorText(prov, err.status, err.data, err.raw),
+      fail(geminiErrorText(prov, err.status, err.data, err.raw, model.id),
            "A API Gemini recusou a transcrição (HTTP " + err.status + "). Veja o erro exato no painel.");
     } else if (!applied && !(err && err.status)){
       /* decodificar/cortar falhou neste aparelho: volta ao envio único */
@@ -1821,7 +1853,7 @@ function transcribeWithGemini(m, prov, model, key){
   }
 
   audioPartPromise.then(function(audioPart){
-    var body = geminiTranscriptionBody(geminiPrompt(m), audioPart);
+    var body = geminiTranscriptionBody(geminiPrompt(m), audioPart, model);
     return fetchJson(prov.endpoint + "/models/" + model.id + ":generateContent", {
       method: "POST",
       headers: { "Content-Type": "application/json" },
@@ -1841,16 +1873,17 @@ function transcribeWithGemini(m, prov, model, key){
     var text = "";
     if (cand && cand.content && cand.content.parts)
       text = cand.content.parts.map(function(p){ return p.text || ""; }).join("");
-    if (!text.trim()){
-      setAIError("O Gemini respondeu sem texto de transcrição" +
+    /* o modelo especializado pode responder fora do formato generateContent:
+       procura segmentos na resposta inteira antes de desistir */
+    var segments = extractGeminiSegments(data, text);
+    if (!segments.length){
+      setAIError("O Gemini (" + model.id + ") respondeu sem transcrição aproveitável" +
         (cand && cand.finishReason ? " (finishReason: " + cand.finishReason + ")" : "") +
-        ". Confira o áudio no player e tente de novo, ou use outro provedor.");
+        ". Resposta recebida: " + JSON.stringify(data).slice(0, 500) +
+        "\nConfira o áudio no player e tente de novo, ou troque o modelo no seletor acima.");
       toast("O Gemini não devolveu transcrição. Veja o painel de IA.");
       return;
     }
-    var parsed = null;
-    try { parsed = JSON.parse(text); } catch (e) { /* tenta o formato em linhas abaixo */ }
-    var segments = parsed && Array.isArray(parsed.segments) ? parsed.segments : parseGeminiLines(text);
     var note = (cand && cand.finishReason === "MAX_TOKENS")
       ? " <b>Atenção:</b> a resposta atingiu o limite de saída e a transcrição pode estar incompleta no final — confira o último trecho."
       : "";
@@ -1863,7 +1896,7 @@ function transcribeWithGemini(m, prov, model, key){
       fail("Falha de rede ao enviar o áudio para o Google (Files API). Confira a internet do aparelho e tente de novo. " +
            "O áudio continua salvo nesta reunião.");
     } else if (err && typeof err.status === "number" && err.status > 0){
-      fail(geminiErrorText(prov, err.status, err.data, err.raw),
+      fail(geminiErrorText(prov, err.status, err.data, err.raw, model.id),
            "A API Gemini recusou a transcrição (HTTP " + err.status + "). Veja o erro exato no painel.");
     } else if (err && err.raw){
       fail("Erro na transcrição com Gemini: " + err.raw);
@@ -1890,6 +1923,147 @@ function parseGeminiLines(text){
     if (body.trim()) out.push({ start: t, speaker: speaker, text: body.trim() });
   });
   return out;
+}
+/* ----- parse tolerante da resposta do Gemini -----
+   O modelo geral devolve o JSON do schema; o gemini-3.5-transcribe
+   (especializado) pode devolver outro formato: segmentos com nomes de
+   campo diferentes, lista de palavras com tempos/falante, ou texto puro.
+   Tudo é normalizado para [{start, speaker, text}] aqui. */
+function geminiTimeToSec(v){
+  if (typeof v === "number" && isFinite(v)) return v;
+  if (typeof v !== "string") return null;
+  var s = v.trim().replace(/s$/i, "");
+  var m = s.match(/^(?:(\d+):)?(\d{1,2}):(\d{2}(?:\.\d+)?)$/);
+  if (m) return (+(m[1] || 0)) * 3600 + (+m[2]) * 60 + parseFloat(m[3]);
+  var n = parseFloat(s.replace(",", "."));
+  return isFinite(n) ? n : null;
+}
+function geminiSegStart(s){
+  if (s.start != null) return geminiTimeToSec(s.start);
+  if (s.start_time != null) return geminiTimeToSec(s.start_time);
+  if (s.startTime != null) return geminiTimeToSec(s.startTime);
+  if (s.begin != null) return geminiTimeToSec(s.begin);
+  if (s.timestamp != null) return geminiTimeToSec(s.timestamp);
+  if (s.start_ms != null) return geminiTimeToSec(s.start_ms) / 1000;
+  if (s.startMs != null) return geminiTimeToSec(s.startMs) / 1000;
+  return null;
+}
+function geminiSegEnd(s){
+  if (s.end != null) return geminiTimeToSec(s.end);
+  if (s.end_time != null) return geminiTimeToSec(s.end_time);
+  if (s.endTime != null) return geminiTimeToSec(s.endTime);
+  if (s.end_ms != null) return geminiTimeToSec(s.end_ms) / 1000;
+  if (s.endMs != null) return geminiTimeToSec(s.endMs) / 1000;
+  return null;
+}
+function geminiSegSpeaker(s){
+  var sp = s.speaker != null ? s.speaker
+    : s.speaker_label != null ? s.speaker_label
+    : s.speakerLabel != null ? s.speakerLabel
+    : s.speaker_id != null ? s.speaker_id
+    : s.speakerId != null ? s.speakerId
+    : s.speaker_tag != null ? s.speaker_tag
+    : s.diarization != null ? s.diarization : null;
+  if (sp == null || sp === "") return "Falante 1";
+  if (typeof sp === "number") return "Falante " + (sp >= 1 ? sp : sp + 1);
+  sp = String(sp).trim();
+  return /^\d+$/.test(sp) ? "Falante " + (+sp >= 1 ? +sp : +sp + 1) : sp;
+}
+function normalizeGeminiSegments(list){
+  var out = [];
+  (list || []).forEach(function(s){
+    if (!s) return;
+    if (typeof s === "string"){ out = out.concat(parseGeminiLines(s)); return; }
+    var text = String(s.text != null ? s.text
+      : s.transcript != null ? s.transcript
+      : s.content != null ? s.content
+      : s.utterance != null ? s.utterance : "").trim();
+    if (!text) return;
+    out.push({ start: geminiSegStart(s), end: geminiSegEnd(s),
+               speaker: geminiSegSpeaker(s), text: text });
+  });
+  return out;
+}
+/* palavras com tempo/falante viram falas: agrupa por falante e pausas */
+function segmentsFromWords(words){
+  var out = [], curSeg = null, lastEnd = null;
+  (words || []).forEach(function(w){
+    if (!w) return;
+    var word = String(w.word != null ? w.word
+      : w.text != null ? w.text
+      : w.token != null ? w.token : "").trim();
+    if (!word) return;
+    var start = geminiSegStart(w), end = geminiSegEnd(w);
+    var speaker = geminiSegSpeaker(w);
+    var gap = (start != null && lastEnd != null) ? start - lastEnd : 0;
+    if (!curSeg || curSeg.speaker !== speaker || gap > 1.5 ||
+        curSeg.text.length + word.length > 420){
+      curSeg = { start: start, end: end, speaker: speaker, text: word };
+      out.push(curSeg);
+    } else {
+      curSeg.text += (/^[.,!?;:…%)\]]/.test(word) ? "" : " ") + word;
+      if (end != null) curSeg.end = end;
+    }
+    if (end != null) lastEnd = end;
+    else if (start != null) lastEnd = start;
+  });
+  return out;
+}
+function segmentsFromGeminiObject(obj){
+  if (!obj || typeof obj !== "object") return null;
+  if (Array.isArray(obj)){
+    var asSegs = normalizeGeminiSegments(obj);
+    return asSegs.length ? asSegs : null;
+  }
+  var lists = [obj.segments, obj.utterances, obj.results,
+               obj.transcription_segments, obj.chunks, obj.turns];
+  for (var i = 0; i < lists.length; i++){
+    if (!Array.isArray(lists[i]) || !lists[i].length) continue;
+    /* results pode trazer alternatives[0].words/transcript (estilo STT) */
+    var first = lists[i][0];
+    if (first && Array.isArray(first.alternatives) && first.alternatives.length){
+      var words = [], texts = [];
+      lists[i].forEach(function(r){
+        var alt = r.alternatives && r.alternatives[0];
+        if (!alt) return;
+        if (Array.isArray(alt.words)) words = words.concat(alt.words);
+        else if (alt.transcript) texts.push({ start: geminiSegStart(r),
+          speaker: geminiSegSpeaker(r), text: String(alt.transcript).trim() });
+      });
+      var fromWords = segmentsFromWords(words);
+      if (fromWords.length) return fromWords;
+      if (texts.length) return texts;
+      continue;
+    }
+    var segs = normalizeGeminiSegments(lists[i]);
+    if (segs.length) return segs;
+  }
+  if (Array.isArray(obj.words) && obj.words.length){
+    var ws = segmentsFromWords(obj.words);
+    if (ws.length) return ws;
+  }
+  var str = typeof obj.transcript === "string" ? obj.transcript
+    : typeof obj.transcription === "string" ? obj.transcription
+    : typeof obj.text === "string" ? obj.text : "";
+  if (str.trim()){
+    var lines = parseGeminiLines(str);
+    if (lines.length) return lines;
+  }
+  return null;
+}
+/* extrai os segmentos da resposta inteira, seja qual for o formato dela */
+function extractGeminiSegments(data, text){
+  var clean = String(text || "").trim()
+    .replace(/^```(?:json)?\s*/i, "").replace(/\s*```$/, "");
+  if (clean){
+    try {
+      var fromText = segmentsFromGeminiObject(JSON.parse(clean));
+      if (fromText && fromText.length) return fromText;
+    } catch (e) { /* texto puro: linhas abaixo */ }
+  }
+  var fromData = segmentsFromGeminiObject(data);
+  if (fromData && fromData.length) return fromData;
+  return clean ? parseGeminiLines(clean) : [];
 }
 function applyAITranscription(data, prov, model, secs, note){
   var m = cur();
@@ -1944,11 +2118,14 @@ function applyAITranscription(data, prov, model, secs, note){
   var speakers = {};
   segs.forEach(function(s){ speakers[s.speaker] = 1; });
   var nSpeakers = Object.keys(speakers).length;
+  var estCost = aiCostEstimate(audioDurationSec());
   setAIOk("<b>Transcrição pronta:</b> " + segs.length + (segs.length === 1 ? " trecho" : " trechos") +
     (nSpeakers > 1 ? " de " + nSpeakers + " falantes identificados" : "") +
     " via " + esc(prov.label) + " · " + esc(model.id) + " em " + secs + "s" +
-    " · custo estimado " + fmtUSD(aiCostEstimate(audioDurationSec())) +
-    (model.gemini ? " na camada paga (grátis dentro dos limites gratuitos)" : "") + ". " +
+    (estCost != null
+      ? " · custo estimado " + fmtUSD(estCost) +
+        (model.gemini ? " na camada paga (grátis dentro dos limites gratuitos)" : "")
+      : (model.gemini ? " · grátis dentro dos limites gratuitos" : "")) + ". " +
     (model.diarize
       ? "Renomeie cada falante de uma vez na aba Transcrição (ex.: Falante 1 → Renan)."
       : "Confira os trechos e troque o falante de cada um na aba Transcrição — a tesoura divide um trecho em frases.") +
@@ -2426,8 +2603,8 @@ function isGenericTitle(title){
     /^reuni[aã]o\s+(de\s+)?\d{1,2}[\/\-.]\d{1,2}([\/\-.]\d{2,4})?$/i.test(t) ||
     /^grava[cç][aã]o(\s+\d+)?$/i.test(t);
 }
-function summaryApiError(prov, status, data, raw){
-  if (aiSettings.provider === "gemini") return geminiErrorText(prov, status, data, raw);
+function summaryApiError(prov, status, data, raw, modelId){
+  if (aiSettings.provider === "gemini") return geminiErrorText(prov, status, data, raw, modelId);
   var err = data && data.error ? data.error : null;
   var detail = err
     ? (typeof err === "string" ? err : (err.message || JSON.stringify(err))) +
@@ -2472,7 +2649,11 @@ function generateSummaryAI(opts){
   }
 
   var isGemini = aiSettings.provider === "gemini";
-  var modelId = isGemini ? aiModel().id : prov.summaryModel;
+  /* resumo no modelo geral escolhido; se a transcrição está no modelo
+     especializado (só speech-to-text), o resumo vai no gemini-3.8-flash */
+  var modelId = isGemini
+    ? (aiModel().transcribeOnly ? prov.summaryModel : aiModel().id)
+    : prov.summaryModel;
   var endpoint = isGemini
     ? prov.endpoint + "/models/" + modelId + ":generateContent"
     : prov.summaryEndpoint;
@@ -2483,7 +2664,7 @@ function generateSummaryAI(opts){
     body = {
       contents: [{ parts: [{ text: prompt }] }],
       generationConfig: {
-        temperature: 0.3,
+        temperature: 0, /* determinístico: mesmo resumo para a mesma transcrição */
         maxOutputTokens: summaryScale(m).maxTokens,
         responseMimeType: "application/json",
         responseSchema: {
@@ -2631,7 +2812,7 @@ function generateSummaryAI(opts){
       }
       toast("Resumo com IA cancelado.");
     } else if (err && typeof err.status === "number"){
-      fail(summaryApiError(prov, err.status, err.data, err.raw),
+      fail(summaryApiError(prov, err.status, err.data, err.raw, modelId),
            "A API " + prov.label + " recusou o resumo (HTTP " + err.status + "). Veja o erro exato na aba Resumo.");
     } else if (err && err.blocked){
       fail("O " + prov.label + " bloqueou o processamento desta transcrição (motivo: " + err.blocked + "). Tente outro provedor na aba IA.",
